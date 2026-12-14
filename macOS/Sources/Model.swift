@@ -2,21 +2,64 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// One photo in the list. It is a saved project: every change is written to disk (see ProjectStore), so it
+/// reopens exactly as it was left, even after quitting the app.
 final class PhotoItem: ObservableObject, Identifiable {
     enum Status: Equatable { case new, exported, failed }
 
-    let id = UUID()
-    @Published var url: URL       // changes only if the user renames the original file
+    let id: UUID
+    let created: Date
+    @Published var url: URL {          // changes only if the user renames the original file, or it was moved
+        didSet { bookmark = ProjectStore.bookmark(for: url); changed() }
+    }
     @Published var thumbnail: CGImage?
-    @Published var settings = PhotoSettings()
+    @Published var settings = PhotoSettings() { didSet { changed() } }
     @Published var status: Status = .new
-    @Published var name: String   // used for the saved files; the original file is never renamed
-    @Published var rotation = 0   // quarter turns clockwise
-    var quad: [CGPoint]?          // nil = find the page automatically
+    @Published var name: String { didSet { changed() } }          // used for the saved files
+    @Published var rotation = 0 { didSet { changed() } }          // quarter turns clockwise
+    var quad: [CGPoint]? { didSet { changed() } }                 // nil = find the page automatically
+    var missing = false                // the original photo could not be found
+    private var bookmark: Data?
+    var onChange: (() -> Void)?
 
-    init(url: URL) {
+    init(url: URL, created: Date = Date()) {
+        self.id = UUID()
+        self.created = created
         self.url = url
         self.name = Engine.baseName(for: url)
+        self.bookmark = ProjectStore.bookmark(for: url)
+    }
+
+    /// Reopens a saved project.
+    init(record r: ProjectRecord, url: URL?, freshBookmark: Data?) {
+        self.id = r.id
+        self.created = r.created
+        self.url = url ?? URL(fileURLWithPath: r.sourcePath ?? "/")
+        self.name = r.name
+        self.rotation = r.rotation
+        self.quad = r.quad
+        self.settings = r.settings
+        self.bookmark = freshBookmark ?? r.sourceBookmark
+        self.missing = url == nil
+    }
+
+    var record: ProjectRecord {
+        ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
+                      sourcePath: url.path, sourceBookmark: bookmark)
+    }
+
+    private func changed() { onChange?() }
+}
+
+/// What the user asked to remove, waiting for them to confirm.
+enum RemovalRequest: Identifiable {
+    case one(UUID)
+    case all
+    var id: String {
+        switch self {
+        case .one(let u): return u.uuidString
+        case .all: return "all"
+        }
     }
 }
 
@@ -69,6 +112,7 @@ final class AppModel: ObservableObject {
     private var scrollMonitor: Any?
 
     init() {
+        loadSavedProjects()
         // two-finger scroll (or the mouse wheel) moves around a zoomed-in image; with Command it zooms
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self = self, self.pointerOverPreview else { return event }
@@ -132,6 +176,47 @@ final class AppModel: ObservableObject {
         if panel.runModal() == .OK { add(urls: panel.urls) }
     }
 
+    // MARK: saved projects
+
+    @Published var removalRequest: RemovalRequest?
+    private var pendingSaves: [UUID: DispatchWorkItem] = [:]
+
+    private func loadSavedProjects() {
+        let store = ProjectStore.shared
+        for r in store.loadAll() {
+            let found = store.locateOriginal(r)
+            let item = PhotoItem(record: r, url: found.url, freshBookmark: found.freshBookmark)
+            watch(item)
+            items.append(item)
+            if found.freshBookmark != nil { store.save(item.record) }     // the photo was moved: remember where
+            loadThumbnail(item)
+        }
+        DispatchQueue.main.async { if self.selection == nil { self.selection = self.items.first?.id } }
+    }
+
+    /// Save a photo's project shortly after it changes (several quick changes are saved once).
+    private func watch(_ item: PhotoItem) {
+        item.onChange = { [weak self, weak item] in
+            guard let self = self, let item = item else { return }
+            self.pendingSaves[item.id]?.cancel()
+            let job = DispatchWorkItem { [weak item] in
+                guard let item = item else { return }
+                ProjectStore.shared.save(item.record)
+            }
+            self.pendingSaves[item.id] = job
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: job)
+        }
+    }
+
+    private func loadThumbnail(_ item: PhotoItem) {
+        guard !item.missing else { return }
+        let url = item.url
+        thumbs.async {
+            let t = Engine.thumbnail(url)
+            DispatchQueue.main.async { item.thumbnail = t }
+        }
+    }
+
     func add(urls: [URL]) {
         var files: [URL] = []
         for u in urls {
@@ -152,33 +237,72 @@ final class AppModel: ObservableObject {
                 return !existing.contains(url) && seen.insert(url).inserted
             }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .map { PhotoItem(url: $0) }
         guard !fresh.isEmpty else { return }
-        items.append(contentsOf: fresh)
-        for item in fresh {
-            let url = item.url
-            thumbs.async {
-                let t = Engine.thumbnail(url)
-                DispatchQueue.main.async { item.thumbnail = t }
-            }
+        let now = Date()
+        let newItems = fresh.enumerated().map { PhotoItem(url: $1, created: now.addingTimeInterval(Double($0) * 0.001)) }
+        items.append(contentsOf: newItems)
+        for item in newItems {
+            watch(item)
+            ProjectStore.shared.save(item.record)
+            loadThumbnail(item)
         }
-        if selection == nil { selection = fresh.first?.id }
+        if selection == nil { selection = newItems.first?.id }
     }
 
-    /// Take a photo off the list. The photo file itself is not touched.
-    func remove(_ id: UUID) {
+    // Removing asks first (the Delete key, the x on a row, the context menu and Remove All all go through these).
+    func requestRemove(_ id: UUID) { removalRequest = .one(id) }
+    func requestRemoveSelected() { if let id = selection { requestRemove(id) } }
+    func requestRemoveAll() { if !items.isEmpty { removalRequest = .all } }
+
+    func confirmRemoval(_ request: RemovalRequest?) {
+        removalRequest = nil
+        guard let request = request else { return }
+        switch request {
+        case .one(let id): remove(id)
+        case .all: removeAll()
+        }
+    }
+
+    /// The title and explanation shown before removing.
+    var removalTitle: String {
+        switch removalRequest {
+        case .one(let id):
+            let name = items.first { $0.id == id }?.name ?? "this photo"
+            return "Remove “" + name + "”?"
+        case .all:
+            return items.count == 1 ? "Remove 1 photo?" : "Remove all " + String(items.count) + " photos?"
+        case nil:
+            return ""
+        }
+    }
+
+    var removalMessage: String {
+        if case .all = removalRequest {
+            return "Their corners and settings will be forgotten. The photo files themselves are not deleted, and nothing you have already saved is affected."
+        }
+        return "Its corners and settings will be forgotten. The photo file itself is not deleted, and nothing you have already saved is affected."
+    }
+
+    /// Take a photo off the list and forget its saved project. The photo file itself is not touched.
+    private func remove(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        pendingSaves[id]?.cancel()
+        pendingSaves[id] = nil
+        items[index].onChange = nil
         items.remove(at: index)
+        ProjectStore.shared.delete(id)
         if selection == id {
             selection = items.isEmpty ? nil : items[min(index, items.count - 1)].id
         }
     }
 
-    func removeSelected() {
-        if let id = selection { remove(id) }
-    }
-
-    func removeAll() {
+    private func removeAll() {
+        for item in items {
+            pendingSaves[item.id]?.cancel()
+            item.onChange = nil
+            ProjectStore.shared.delete(item.id)
+        }
+        pendingSaves.removeAll()
         items.removeAll()
         selection = nil
     }
@@ -215,7 +339,9 @@ final class AppModel: ObservableObject {
                 } else {
                     self.originalImage = nil
                     self.preview = nil
-                    self.message = "This photo couldn't be opened."
+                    self.message = FileManager.default.fileExists(atPath: url.path)
+                        ? "This photo couldn't be opened."
+                        : "The original photo can't be found. It may have been moved or deleted. You can remove it from the list."
                 }
             }
         }

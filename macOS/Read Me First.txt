@@ -17,9 +17,11 @@ USING IT
 The first screen walks you through it, and Help > How to Use Clean Page brings
 it back any time.
 
-1. Drop photos (or a folder of photos) onto the window. To take one off the
-   list, point at it and click the x (or press Delete). "Remove All" at the
-   bottom of the list clears it. Removing never deletes your photo files.
+1. Drop photos (or a folder of photos) onto the window. Clean Page remembers
+   every photo in the list with its corners and settings, even after you quit,
+   so you can come back to a piece later. To take one off the list, point at it
+   and click the x (or press Delete); "Remove All" at the bottom clears the list.
+   Clean Page asks before removing. Removing never deletes your photo files.
 2. Clean Page finds the page, straightens it, whitens the paper, evens out the
    lighting and removes shadows.
 3. Check each result. If a photo is sideways, click Rotate. If the framing is

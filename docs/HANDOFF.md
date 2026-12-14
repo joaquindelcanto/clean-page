@@ -2,7 +2,7 @@
 
 Read this first if you are picking up work on Clean Page in a new conversation. It is written for an AI assistant (or a developer) who has not seen the earlier conversations.
 
-Last updated: Dec 13, 2026.
+Last updated: Dec 14, 2026.
 
 ## 1. What this is
 
@@ -18,37 +18,40 @@ Hard requirements from the user: works with no internet, fast, light on CPU (mus
 
 ## 2. Where everything lives
 
-On the user's Mac: `~/Desktop/Claude/Artwork photo correction app/`
+On the user's Mac: `~/Development/Projects/Claude/clean-page/` (moved there on Dec 14, 2026; it was `~/Desktop/Claude/Artwork photo correction app/`). This folder is the root of a git repository named `clean-page` (see section 3).
 
 | Path | What it is |
 |---|---|
-| `CleanPage/Sources/cleanpage_core.c`, `.h` | The image-processing engine. Plain C, no dependencies. |
-| `CleanPage/Sources/Engine.swift` | Loading, page finding, straightening, calling the C core, saving files. |
-| `CleanPage/Sources/Model.swift` | App state: photo list, selection, background work, export, rename, rotate. |
-| `CleanPage/Sources/Views.swift` | The SwiftUI interface and the app entry point. |
-| `CleanPage/Sources/Welcome.swift` | The welcome guide (empty list, and Help > How to Use Clean Page). |
-| `CleanPage/Sources/Zoom.swift` | `ZoomView` (zoomable, pannable image used by the preview and the corner editor) and `ZoomControls`. |
-| `CleanPage/Resources/` | Files copied into the app: `welcome-before.jpg` / `welcome-after.jpg` (the user's Heart Energies, photo and Clean Page result, 480 px tall). |
-| `CleanPage/Build Clean Page.command` | Double-click build script. Produces `build/Clean Page.app` and `Clean Page.dmg`. |
-| `CleanPage/build/build-log.txt` | Compiler output from the last build. Read this when a build fails. |
-| `CleanPage/Info.plist`, `AppIcon.iconset/` | Bundle metadata and icon. |
-| `CleanPage/Read Me First.txt` | Instructions for friends; copied into the .dmg. |
-| `CleanPage/tools/` | Scripts for testing the C core on Linux (section 7). |
-| `Tests/` | Where the user drops photos that came out wrong, with the app's output in `Tests/Cleaned/`. Look here when a problem is reported. |
-| `Samples/` | 21 original photos, each with the user's hand-cleaned version, some with a `3x4 IG` version. These are the reference for "correct". Never modify them. |
-| `prototype/`, `_analysis/` | Early Python prototype and comparison sheets. Superseded. Safe to delete. |
+| `Core/cleanpage_core.c`, `.h` | The image-processing engine. Plain C, no dependencies. Shared by every platform (Mac, iPhone/iPad, later Android). |
+| `Shared/Engine.swift` | Loading, page finding, straightening, calling the C core, saving files. No Mac-only code, so the iPhone/iPad app uses it too. |
+| `Shared/Projects.swift` | Saved projects (`ProjectRecord`, `ProjectStore`), shared by the Mac and iPhone/iPad apps. |
+| `macOS/Sources/Model.swift` | Mac app state: photo list, selection, background work, export, rename, rotate, zoom, saved projects. |
+| `macOS/Sources/Views.swift` | The Mac interface and the app entry point. |
+| `macOS/Sources/Welcome.swift` | The welcome guide (empty list, and Help > How to Use Clean Page). |
+| `macOS/Sources/Zoom.swift` | `ZoomView` (zoomable, pannable image used by the preview and the corner editor) and `ZoomControls`. |
+| `macOS/Resources/` | Files copied into the app: `welcome-before.jpg` / `welcome-after.jpg` (the user's Heart Energies, photo and Clean Page result, 480 px tall). |
+| `macOS/Build Clean Page.command` | Double-click build script. Compiles `../Core`, `../Shared` and `Sources`; produces `macOS/build/Clean Page.app` and `macOS/Clean Page.dmg`. |
+| `macOS/build/build-log.txt` | Compiler output from the last build. Read this when a build fails. |
+| `macOS/Info.plist`, `macOS/AppIcon.iconset/` | Bundle metadata and icon. |
+| `macOS/Read Me First.txt` | Instructions for friends; copied into the .dmg. |
+| `iOS/` | The iPhone/iPad app (planned; see the project doc `clean-page-mobile-plan`). |
+| `tools/` | Scripts for testing the C core on Linux (section 7). |
+| `docs/HANDOFF.md` | This file. A copy is kept as the claude.ai project doc `clean-page-app-spec`. |
+| `Tests/` | Where the user drops photos that came out wrong, with the app's output in `Tests/Cleaned/`. Look here when a problem is reported. Not in git. |
+| `Samples/` | 21 original photos, each with the user's hand-cleaned version, some with a `3x4 IG` version. These are the reference for "correct". Never modify them. Not in git (personal artwork, about 270 MB). |
 
-There is no Xcode project. The build script compiles the sources directly.
+There is no Xcode project for the Mac app. The build script compiles the sources directly.
 
 ## 3. How to work on it (important constraints)
 
 - **You cannot compile the app yourself.** The assistant's shell on the user's Mac (`device_bash`) is a Linux sandbox. It can read and edit files in the connected folder but cannot run Xcode, `swiftc` or the app.
-- **The loop that works:** edit the source files, then ask the user to quit Clean Page and double-click `Build Clean Page.command`. If it fails, read `CleanPage/build/build-log.txt` and fix. Swift changes are therefore written blind, so keep them small, conventional and carefully checked.
+- **The loop that works:** edit the source files, then ask the user to quit Clean Page and double-click `macOS/Build Clean Page.command`. If it fails, read `macOS/build/build-log.txt` and fix. Swift changes are therefore written blind, so keep them small, conventional and carefully checked.
 - **The C core can be compiled and tested on Linux** (section 7). Prefer putting image logic in the C core for this reason. The Swift side should stay a thin layer.
 - The user must have the folder connected to the conversation (the "Add folder" button in the Claude desktop app) for you to reach these files.
-- Files cannot be deleted from the connected folder without asking the user for permission. Overwriting is fine.
+- Files cannot be deleted from the connected folder without asking the user for permission (`device_request_delete_permission`). Overwriting is fine. Git needs that permission, because it creates and removes lock files inside `.git`; without it, commands fail with "File exists".
+- **Git:** the folder is a git repository (branch `main`), created Dec 14. Commit each finished change with `git` in `device_bash` (author "Joaquin del Canto"), with a clear message. `.gitignore` leaves out build output, the .dmg, `Samples/` and `Tests/`. The GitHub repository is also named `clean-page`; see section 8 for whether it has been published.
 - If you rewrite the build script, restore its executable bit (`chmod +x`).
-- "I rebuilt but don't see the new feature" has so far meant an old copy was on screen: either Clean Page was still running during the build, or the user opened an older copy from the Applications folder. The build script now closes any running copy before opening the new one. To confirm a build contains a change, compare the timestamps of `Sources/` and `build/`. You can also `grep` new interface text in `build/Clean Page.app/Contents/MacOS/CleanPage`, but only text longer than 15 characters shows up there (Swift stores shorter strings inline).
+- "I rebuilt but don't see the new feature" has so far meant an old copy was on screen: either Clean Page was still running during the build, or the user opened an older copy from the Applications folder. The build script now closes any running copy before opening the new one. To confirm a build contains a change, compare the timestamps of the sources and `macOS/build/`. You can also `grep` new interface text in `macOS/build/Clean Page.app/Contents/MacOS/CleanPage`, but only text longer than 15 characters shows up there (Swift stores shorter strings inline).
 - Xcode's license must be accepted once on the Mac (`sudo xcodebuild -license accept`, or open Xcode and click Agree). The build script detects and explains this.
 - The user is an artist, not a programmer. Explain in plain language and avoid asking them to run commands when a double-click will do.
 
@@ -69,6 +72,7 @@ There is no Xcode project. The build script compiles the sources directly.
 - Originals are never modified, with one exception the user asked for: the opt-in "Also rename the original file" toggle.
 - Print size (added Dec 12): the user types a width and height in inches (or picks from Sizes: 4x6, 5x7, 8x10, 8.5x11, 11x14, 12x16, 16x20, 18x24). The size is set per piece (in `PhotoSettings`, default 8 x 10, copied by Apply to All and cleared by Reset), at the user's request on Dec 12. The "Print size version" toggle in the Save section is global, like the Instagram and PNG toggles, and reveals the per-piece "Print Size" section in the inspector. "Turn to match the artwork" (per piece, on by default) uses the size sideways for landscape artwork. The framing is grown to that proportion the same way as the 3:4 version (paper added on sides with room; trimmed only if the artwork runs off both opposite sides). The app shows the photo's native dpi at that size with a plain-language rating (300+ great, 200+ good, 150+ fine for casual prints, below that low). The saved file `Name 8 x 10 in.jpg` is resampled to a whole-number dpi (the native dpi, capped at 600), so it is exactly W x H inches, with the dpi stored in the file (DPI, JFIF and TIFF fields). It is never enlarged to fake a higher dpi. Optional "Also save as PDF" (global toggle `printPDF`, under "Print size version") also writes `Name 8 x 10 in.pdf`: one page exactly W x H inches (72 points per inch) with the same image filling it, embedded as JPEG via `CGImage(jpegDataProviderSource:)` so the PDF stays small (`Engine.writePDF`).
 - Welcome screen (Dec 12, user's choices): shown whenever the list is empty (sidebar hidden then), and as a sheet from Help > How to Use Clean Page. Content: icon and name, one-line purpose, a before/after of the user's own Heart Energies (they agreed friends will see it), three steps (Add photos, Check each one, Save), Choose Photos button, four photo-taking tips, and the offline/privacy line. Kept simple and minimal at the user's request; no list of export formats.
+- Saved projects (Dec 14, user's request, on both Mac and iPhone/iPad): every photo in the list is a saved project. Its name, rotation, hand-placed corners and all settings are written to disk shortly after each change and restored at launch, so the user can return to a piece later. Removing a photo (x on the row, right-click, Delete key, Remove All) asks for confirmation first, then forgets the project; the photo file is never deleted. No iCloud sync between devices for now (user's decision).
 - Distribution: unsigned (ad-hoc signed) .dmg for the user and a few friends. No Apple Developer account. Friends approve it once via System Settings > Privacy & Security > Open Anyway.
 
 ## 5. How the processing works
@@ -112,7 +116,8 @@ Coordinates: page corners ("quad") are in photo pixels, origin top-left, order t
 
 ## 6. How the app is structured
 
-- `PhotoItem` (one per photo): url, name (for saved files), rotation (quarter turns clockwise), settings, quad (nil = find automatically), status.
+- `PhotoItem` (one per photo): url, name (for saved files), rotation (quarter turns clockwise), settings, quad (nil = find automatically), status. Each is a saved project: changes call `onChange`, and `AppModel.watch` saves the item's `record` 0.5 s later.
+- Saved projects (`Shared/Projects.swift`): `ProjectStore` keeps one folder per project in `~/Library/Application Support/Clean Page/Projects/<id>/project.json` (the app is not sandboxed). On the Mac the original is referenced by path plus a bookmark (`URL.bookmarkData`), which follows the file if it is moved; on iPhone/iPad the original will be copied into the project folder (`storeOriginal`, `originalFileName`). Decoding is written by hand with defaults for every field, so adding settings later never breaks older project files. A project whose photo cannot be found still loads, shows "Photo not found", and can be removed.
 - `PageSession`: the heavy data for one photo (full-resolution page, 1400 px preview copy, analysis, lighting field). Only the selected photo keeps one in memory; export builds others on demand.
 - `AppModel`: all work runs on one serial background queue (`work`). `Ticket` objects cancel superseded loads and renders. UI state is published on the main thread.
 - Views: sidebar list (hover x, right-click "Remove from List" and the Delete key remove one photo; "Remove All" bar at the bottom; removing only clears the list, never deletes files), preview pane (Cleaned / Instagram 3:4 / Print / Transparent / Original switch, Rotate button, corner editor), inspector (Name, Framing, Color, Save). The Transparent view runs the preview through `cp_white_to_alpha` and shows it over a checkerboard. The Print view shows the print framing and, in the bar, the size and dpi.
@@ -129,10 +134,10 @@ Things that bit or nearly bit during development:
 
 ## 7. Testing the C core on Linux
 
-Needs gcc, Python 3 with numpy, Pillow and opencv (`cv2`). From `CleanPage/tools/`:
+Needs gcc, Python 3 with numpy, Pillow and opencv (`cv2`). From `tools/`:
 
 ```
-gcc -O2 -shared -fPIC -o libcp.so ../Sources/cleanpage_core.c -lm
+gcc -O2 -shared -fPIC -o libcp.so ../Core/cleanpage_core.c -lm
 python3 test_core.py "<path to Samples>"          # all samples; add words to filter by name
 python3 make_grid.py grid.jpg ""                  # overview of centered results ("" / " keep" / " IG")
 ```
@@ -145,7 +150,9 @@ If you change the `CPAnalysis`, `CPTone` or `CPRect` structs, update the matchin
 
 Working, confirmed by the user on Nov 16: the app builds, runs and cleans photos ("working well so far").
 
-Rotate button and Name field: built on Nov 16 and seen by the user. "Also rename the original file" toggle: compiled into the 8:26 AM build on Nov 16 (verified in the binary), but the user has not yet tried it. Per-side margin checkboxes and the reworked edge handling: built at 9:04 AM on Nov 16; the user reported it "working well so far". Transparent preview tab: built at 9:10 AM on Nov 16. Print size feature, photo removal, print PDF, welcome screen and the Dec 12 detection improvements: built successfully just after midnight on Dec 13. Zoom: written Dec 13, not yet compiled. If the next build fails, start with Zoom.swift and the zoom section of Model.swift.
+Everything up to and including zoom: built and running on the user's Mac (last confirmed build Dec 13, 06:43). Dec 14 changes (restructure, saved projects, removal confirmation): written, not yet compiled. If the next build fails, start with `Shared/Projects.swift` and the saved-projects section of `macOS/Sources/Model.swift`.
+
+GitHub: as of Dec 14 the local repository exists, but the GitHub copy has not been published (this chat had no GitHub account linked). The user was given two ways: publish it with GitHub Desktop (Add Existing Repository, then Publish, private, name `clean-page`), or connect GitHub in claude.ai settings and create an empty private repository named `clean-page` so the assistant can push.
 
 Known issues:
 - The `School of Love` card photographed on a glossy wood table gets the wrong page outline from the built-in finder (table glare). Since Dec 12 its title is kept but more wood shows (before, part of the title was cut away with the wood). Workaround: Adjust Corners. How Apple's detector does on it in the app is unknown.
@@ -174,3 +181,4 @@ Known issues:
 - Nov 16 (later): user reported Song of My Kingdom clipped on the right with no margin, and a shadow streak in a corner. Reworked edge handling in the C core (two-pass junk, coverage-based run-off, frame paint-out, no extra inset on bleeding sides), made hand-placed corners exact, added the per-side margin checkboxes. Core re-tested on 15 samples; built and confirmed by the user. Then added the Transparent preview tab.
 - Dec 12: added the print size feature (width and height in inches, dpi readout, Print preview tab, print-size JPEG with dpi stored). New C function `cp_layout_fit`. Then, at the user's request, made the size per piece instead of shared. Added removing single photos and "Remove All". Added the print PDF option. Replaced the bare empty state with a welcome guide (Welcome.swift, Resources/ images, build script copies Resources/). The first welcome example showed the bottom-left of Heart Energies clipped and no margin; traced to rounded page corners. Added `refine_quad` (straight-side corner fitting), the colour safeguard and the keep-artwork-in-binding-strip rule for edge trims. All 15 test samples re-checked; welcome example regenerated with a moderate margin (0.12, the app default stays 0.20).
 - Dec 13: added zoom and pan to the preview and the corner editor, with full-resolution detail when zoomed in.
+- Dec 14: the user moved the folder to `~/Development/Projects/Claude/clean-page`, made it a git repository, and restructured it for several platforms (`Core/`, `Shared/`, `macOS/`, `docs/`, `tools/`). Added saved projects (Mac now; shared code ready for iPhone/iPad) and a confirmation before removing photos. Planning for the iPhone/iPad app is in the project doc `clean-page-mobile-plan`.

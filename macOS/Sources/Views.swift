@@ -41,6 +41,10 @@ struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @State private var columns: NavigationSplitViewVisibility = .detailOnly   // the empty list is hidden on the welcome screen
 
+    private var removalShown: Binding<Bool> {
+        Binding(get: { model.removalRequest != nil }, set: { if !$0 { model.removalRequest = nil } })
+    }
+
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             Sidebar()
@@ -74,6 +78,13 @@ struct ContentView: View {
         .onChange(of: model.items.isEmpty) { empty in
             withAnimation { columns = empty ? .detailOnly : .all }
         }
+        .onAppear { columns = model.items.isEmpty ? .detailOnly : .all }      // saved photos reopen with the list showing
+        .confirmationDialog(model.removalTitle, isPresented: removalShown, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { [request = model.removalRequest] in model.confirmRemoval(request) }
+            Button("Cancel", role: .cancel) { model.removalRequest = nil }
+        } message: {
+            Text(verbatim: model.removalMessage)
+        }
         .sheet(isPresented: $model.showGuide) {
             WelcomeView(inSheet: true)
                 .environmentObject(model)
@@ -87,9 +98,9 @@ struct Sidebar: View {
 
     var body: some View {
         List(model.items, selection: $model.selection) { item in
-            PhotoRow(item: item) { model.remove(item.id) }
+            PhotoRow(item: item) { model.requestRemove(item.id) }
         }
-        .onDeleteCommand { model.removeSelected() }
+        .onDeleteCommand { model.requestRemoveSelected() }
         .safeAreaInset(edge: .bottom) {
             if !model.items.isEmpty {
                 HStack {
@@ -97,7 +108,7 @@ struct Sidebar: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Remove All") { model.removeAll() }
+                    Button("Remove All") { model.requestRemoveAll() }
                         .controlSize(.small)
                         .disabled(model.exporting)
                         .help("Clear the list. Your photo files are not deleted.")
@@ -132,6 +143,11 @@ struct PhotoRow: View {
                 Text(item.name)
                     .font(.callout)
                     .lineLimit(2)
+                if item.missing {
+                    Label("Photo not found", systemImage: "questionmark.square.dashed")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 switch item.status {
                 case .new:
                     EmptyView()
