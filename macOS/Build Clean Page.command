@@ -15,6 +15,7 @@ say_fail() {
     echo "  Details were saved to: macOS/$LOG"
     echo "  Tell Claude the build failed and it can read that file."
     echo "=============================================="
+    if [ -n "$CI" ]; then cat "$LOG"; fi   # on GitHub, show the details in the build log
     exit 1
 }
 
@@ -62,6 +63,12 @@ else
     echo "Note: built for this Mac's processor type only." | tee -a "$LOG"
 fi
 cp Info.plist "$BUNDLE/Contents/Info.plist"
+# Release builds on GitHub pass the version number (from the release tag, e.g. v1.2 -> 1.2).
+if [ -n "$CP_VERSION" ]; then
+    plutil -replace CFBundleShortVersionString -string "$CP_VERSION" "$BUNDLE/Contents/Info.plist" >>"$LOG" 2>&1 || say_fail
+    plutil -replace CFBundleVersion -string "${CP_BUILD:-1}" "$BUNDLE/Contents/Info.plist" >>"$LOG" 2>&1 || say_fail
+    echo "Version $CP_VERSION (build ${CP_BUILD:-1})" >>"$LOG"
+fi
 if [ -d Resources ]; then cp Resources/* "$BUNDLE/Contents/Resources/" 2>>"$LOG"; fi
 if iconutil -c icns AppIcon.iconset -o "$BUNDLE/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1; then :; else echo "icon step skipped" >>"$LOG"; fi
 xattr -cr "$BUNDLE" >>"$LOG" 2>&1
@@ -75,7 +82,10 @@ cp -R "$BUNDLE" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 cp "Read Me First.txt" "$STAGE/" 2>>"$LOG"
 rm -f "$APP.dmg"
-hdiutil create -volname "$APP" -srcfolder "$STAGE" -ov -format UDZO "$APP.dmg" >>"$LOG" 2>&1 || say_fail
+# hdiutil occasionally reports "resource busy"; one retry after a pause usually fixes it.
+hdiutil create -volname "$APP" -srcfolder "$STAGE" -ov -format UDZO "$APP.dmg" >>"$LOG" 2>&1 \
+    || { sleep 5; hdiutil create -volname "$APP" -srcfolder "$STAGE" -ov -format UDZO "$APP.dmg" >>"$LOG" 2>&1; } \
+    || say_fail
 
 echo ""
 echo "=============================================="
@@ -83,6 +93,8 @@ echo "  Done."
 echo "  App:        macOS/$BUNDLE"
 echo "  Disk image: macOS/$APP.dmg"
 echo "=============================================="
+# On GitHub's build machines there is nobody to open the app for.
+if [ -n "$CI" ]; then exit 0; fi
 # Close any copy of Clean Page that is still running (it would be the old version), then open the new one.
 if pkill -x CleanPage 2>/dev/null; then
     echo "  (Closed the copy of Clean Page that was still open, so the new version can start.)"

@@ -1,0 +1,46 @@
+# Publishes a new version. Runs when a version tag such as v1.2 is pushed,
+# or when a release with a new tag is created on GitHub's Releases page.
+# The .dmg is attached to the release as Clean-Page.dmg, so this link always
+# gives the newest version:
+#   https://github.com/joaquindelcanto/clean-page/releases/latest/download/Clean-Page.dmg
+name: Release Mac app
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # full history, to count commits for the build number
+
+      - name: Work out the version
+        run: |
+          echo "CP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "CP_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: bash "macOS/Build Clean Page.command"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "macOS/Clean Page.dmg" Clean-Page.dmg
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "Clean Page $CP_VERSION" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" Clean-Page.dmg --clobber
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: macOS/build/build-log.txt
+          if-no-files-found: ignore
