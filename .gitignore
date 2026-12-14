@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Build output (made by "Build Clean Page.command" and Xcode)
+CleanPage/build/
+*.dmg
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Test tool output
+CleanPage/tools/out/
+CleanPage/tools/*.so
+__pycache__/
+
+# Personal artwork photos used for testing: kept on this Mac only, not uploaded
+Samples/
+Tests/

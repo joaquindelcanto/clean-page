@@ -1,0 +1,176 @@
+# Clean Page: handoff notes
+
+Read this first if you are picking up work on Clean Page in a new conversation. It is written for an AI assistant (or a developer) who has not seen the earlier conversations.
+
+Last updated: Dec 13, 2026.
+
+## 1. What this is
+
+Clean Page is a small offline Mac app made for Joaquin. It turns phone photos of his drawings (crayon and colored pencil on white sketchbook paper) into clean images for sharing online. It reproduces a cleanup that was first done by hand in earlier chats.
+
+For each photo the app:
+1. finds the page and straightens it,
+2. removes the color cast, uneven lighting and shadows so the paper is white and colors are true,
+3. frames the artwork,
+4. saves a full-resolution JPEG, and optionally a 3:4 Instagram version (1080x1440), a transparent PNG, and a print-size version at a width and height in inches.
+
+Hard requirements from the user: works with no internet, fast, light on CPU (must not heat the laptop), simple interface, distributable to a few friends as a .dmg.
+
+## 2. Where everything lives
+
+On the user's Mac: `~/Desktop/Claude/Artwork photo correction app/`
+
+| Path | What it is |
+|---|---|
+| `CleanPage/Sources/cleanpage_core.c`, `.h` | The image-processing engine. Plain C, no dependencies. |
+| `CleanPage/Sources/Engine.swift` | Loading, page finding, straightening, calling the C core, saving files. |
+| `CleanPage/Sources/Model.swift` | App state: photo list, selection, background work, export, rename, rotate. |
+| `CleanPage/Sources/Views.swift` | The SwiftUI interface and the app entry point. |
+| `CleanPage/Sources/Welcome.swift` | The welcome guide (empty list, and Help > How to Use Clean Page). |
+| `CleanPage/Sources/Zoom.swift` | `ZoomView` (zoomable, pannable image used by the preview and the corner editor) and `ZoomControls`. |
+| `CleanPage/Resources/` | Files copied into the app: `welcome-before.jpg` / `welcome-after.jpg` (the user's Heart Energies, photo and Clean Page result, 480 px tall). |
+| `CleanPage/Build Clean Page.command` | Double-click build script. Produces `build/Clean Page.app` and `Clean Page.dmg`. |
+| `CleanPage/build/build-log.txt` | Compiler output from the last build. Read this when a build fails. |
+| `CleanPage/Info.plist`, `AppIcon.iconset/` | Bundle metadata and icon. |
+| `CleanPage/Read Me First.txt` | Instructions for friends; copied into the .dmg. |
+| `CleanPage/tools/` | Scripts for testing the C core on Linux (section 7). |
+| `Tests/` | Where the user drops photos that came out wrong, with the app's output in `Tests/Cleaned/`. Look here when a problem is reported. |
+| `Samples/` | 21 original photos, each with the user's hand-cleaned version, some with a `3x4 IG` version. These are the reference for "correct". Never modify them. |
+| `prototype/`, `_analysis/` | Early Python prototype and comparison sheets. Superseded. Safe to delete. |
+
+There is no Xcode project. The build script compiles the sources directly.
+
+## 3. How to work on it (important constraints)
+
+- **You cannot compile the app yourself.** The assistant's shell on the user's Mac (`device_bash`) is a Linux sandbox. It can read and edit files in the connected folder but cannot run Xcode, `swiftc` or the app.
+- **The loop that works:** edit the source files, then ask the user to quit Clean Page and double-click `Build Clean Page.command`. If it fails, read `CleanPage/build/build-log.txt` and fix. Swift changes are therefore written blind, so keep them small, conventional and carefully checked.
+- **The C core can be compiled and tested on Linux** (section 7). Prefer putting image logic in the C core for this reason. The Swift side should stay a thin layer.
+- The user must have the folder connected to the conversation (the "Add folder" button in the Claude desktop app) for you to reach these files.
+- Files cannot be deleted from the connected folder without asking the user for permission. Overwriting is fine.
+- If you rewrite the build script, restore its executable bit (`chmod +x`).
+- "I rebuilt but don't see the new feature" has so far meant an old copy was on screen: either Clean Page was still running during the build, or the user opened an older copy from the Applications folder. The build script now closes any running copy before opening the new one. To confirm a build contains a change, compare the timestamps of `Sources/` and `build/`. You can also `grep` new interface text in `build/Clean Page.app/Contents/MacOS/CleanPage`, but only text longer than 15 characters shows up there (Swift stores shorter strings inline).
+- Xcode's license must be accepted once on the Mac (`sudo xcodebuild -license accept`, or open Xcode and click Agree). The build script detects and explains this.
+- The user is an artist, not a programmer. Explain in plain language and avoid asking them to run commands when a double-click will do.
+
+## 4. Product decisions already made (do not re-ask)
+
+- Name: Clean Page. Bundle id `app.cleanpage.CleanPage`. macOS 13+, universal (Apple Silicon and Intel).
+- Scope: artwork on white paper only. Colored paper and paintings that cover the whole surface are out of scope.
+- Automatic first pass, then manual tweaks: draggable page corners and a few sliders.
+- Default look matches the hand-cleaned samples: lighting and white-paper correction only. Contrast and Vividness sliders exist but start at neutral (1.0).
+- Framing, per photo:
+  - "Center artwork" (default): artwork centered in an even margin. A side where the artwork runs off the page gets no margin, so no artificial cut-off edge appears. Four "Add margin on" checkboxes (Left, Right, Top, Bottom) show the app's choice and let the user override it per side.
+  - Artwork that merely comes close to, or lightly touches, a page edge (a letter or two of text) must still get a margin and must not be clipped. The user reported this with Song of My Kingdom.
+  - Corners the user places by hand are used exactly. Only automatically found outlines are shaved inward (0.3%).
+  - "Keep page": the page as photographed, empty space included.
+- Default margin is roomy: 0.20 x sqrt(artwork width x height) per side, matching the user's Heart and Triangle sample.
+- Added margin must look like a continuation of the paper. It is filled with a mirrored tile sampled from the photo's own cleaned bare paper, not flat white.
+- Saving: into a `Cleaned` folder next to each original (or a folder the user picks). This avoids overwriting the user's existing files. A leading `[ORIGINAL] ` is stripped from names. Files: `Name.jpg`, `Name 3x4 IG.jpg`, `Name transparent.png`.
+- Originals are never modified, with one exception the user asked for: the opt-in "Also rename the original file" toggle.
+- Print size (added Dec 12): the user types a width and height in inches (or picks from Sizes: 4x6, 5x7, 8x10, 8.5x11, 11x14, 12x16, 16x20, 18x24). The size is set per piece (in `PhotoSettings`, default 8 x 10, copied by Apply to All and cleared by Reset), at the user's request on Dec 12. The "Print size version" toggle in the Save section is global, like the Instagram and PNG toggles, and reveals the per-piece "Print Size" section in the inspector. "Turn to match the artwork" (per piece, on by default) uses the size sideways for landscape artwork. The framing is grown to that proportion the same way as the 3:4 version (paper added on sides with room; trimmed only if the artwork runs off both opposite sides). The app shows the photo's native dpi at that size with a plain-language rating (300+ great, 200+ good, 150+ fine for casual prints, below that low). The saved file `Name 8 x 10 in.jpg` is resampled to a whole-number dpi (the native dpi, capped at 600), so it is exactly W x H inches, with the dpi stored in the file (DPI, JFIF and TIFF fields). It is never enlarged to fake a higher dpi. Optional "Also save as PDF" (global toggle `printPDF`, under "Print size version") also writes `Name 8 x 10 in.pdf`: one page exactly W x H inches (72 points per inch) with the same image filling it, embedded as JPEG via `CGImage(jpegDataProviderSource:)` so the PDF stays small (`Engine.writePDF`).
+- Welcome screen (Dec 12, user's choices): shown whenever the list is empty (sidebar hidden then), and as a sheet from Help > How to Use Clean Page. Content: icon and name, one-line purpose, a before/after of the user's own Heart Energies (they agreed friends will see it), three steps (Add photos, Check each one, Save), Choose Photos button, four photo-taking tips, and the offline/privacy line. Kept simple and minimal at the user's request; no list of export formats.
+- Distribution: unsigned (ad-hoc signed) .dmg for the user and a few friends. No Apple Developer account. Friends approve it once via System Settings > Privacy & Security > Open Anyway.
+
+## 5. How the processing works
+
+Data flow for one photo:
+
+```
+file -> CIImage (upright, + user rotation)             Engine.loadCI
+     -> page corners                                   Engine.detectPage  (C: cp_detect_page + Apple Vision)
+     -> straightened page, RGBA8 sRGB bitmap           Engine.straighten + Engine.rasterize (Core Image)
+     -> analysis: lighting field, trims, artwork box   C: cp_analyze   (once per photo, about 0.3-1 s)
+     -> layout rectangles (main and 3:4)               C: cp_layout
+     -> cleaned pixels                                 C: cp_render    (fast; re-run when a slider moves)
+     -> JPEG / PNG                                     Engine.export (ImageIO)
+```
+
+Key idea, measured from the samples: the hand-cleaned image equals the photo divided by the estimated bare-paper color at each point (in linear light), with values above roughly 93% pushed to pure white. That one division fixes color cast, uneven light and shadows together.
+
+`cp_analyze` (work resolution: long side 1024):
+1. Slight denoise. Morphological closing gives a local reference that removes strokes but keeps shadows.
+2. Bare-paper mask: pixels close to that reference in every channel and low in fine texture. The texture measure is detrended so soft shadow edges are not mistaken for texture, and its threshold adapts to grainy paper.
+3. Lighting field: masked Gaussian blur of the paper pixels at five scales (30% down to 0.6% of the image), coarse to fine, each finer scale used where enough paper is nearby.
+4. Calibration: the field is scaled so typical bare paper lands exactly on 1.0. Without this, grainy paper (the Creative Me sample) came out slightly grey.
+5. Edge trim: steps past spiral-binding holes and table slivers (a busy band that starts at an edge, ends within 13% and is followed by clean paper). Two safeguards (Dec 12): (a) if over 30% of the dark pixels in the band are colourful (chroma > 0.35), it is artwork, not binding, and the side is not trimmed (a title written near the top edge of Song of My Kingdom was being cut off; binding and table edges measure 0-12%, that title 58%); (b) if artwork reaches into the band from the page proper (a component with pixels in the band and pixels clear of every edge strip), the cut stops just outside it and only the other dark things in the band (holes, coil) are painted out with paper (`pre` mask), so a stroke ending between the binding holes is kept whole.
+6. Artwork: ink = cleaned min channel below 0.85. Two labeling passes. Pass 0 joins ink lightly and removes junk: pieces that touch the boundary and are thin (1.5%) or long and narrow along the edge, plus faint blobs hugging an edge (no dark core; leftover shadow). Pass 1 groups the remaining ink more generously; those groups are the artwork and give the artwork box. Specks are ignored.
+7. Run-off ("bleed") per side is decided by coverage: the share of that side's length with artwork within 0.8% of the boundary (`coverL/R/T/B` in `CPAnalysis`). A side bleeds at 10% or more. If two sides bleed, or the artwork box spans 92% of the page both ways with total coverage of 12% or more, the artwork fills the page and all four sides bleed (the page is kept as is). Measured on the samples: text touching an edge covers 5-8% (must not bleed), page-filling drawings 12-50% in total.
+8. Paint-out mask: the junk, plus a 2% frame along the page boundary wherever no artwork group is near. Page edges collect shadows, curl and slivers of background; this removes them.
+9. Paper patch: the largest square of clean bare paper, used as the margin tile.
+
+An earlier version called any ink group confined to a 7% edge band "junk" and erased it. That deleted real letters at the edge ("ly" in Song of My Kingdom). Do not bring that rule back.
+
+`cp_render`: per pixel, sRGB to linear, multiply by the interpolated gain, tone curve via lookup table (knee to white, then contrast, then saturation). Outside the page, and wherever the paint-out mask is set, it uses the mirrored paper tile. A very short feather (0.15%) softens the page boundary.
+
+`cp_layout`: on a bleeding side the cut is exactly at the (trimmed) page edge; other sides get box + margin. Swift applies the user's per-side overrides by rewriting the bleed flags before calling it (`Engine.adjustedAnalysis`). The 3:4 region comes from `fit_aspect`, which `cp_layout_fit` also uses for any other proportion (print sizes).
+
+`cp_detect_page` returns 0 (paper fills the frame), 1 (outline found) or 2 (background present, no clean outline). Its corners start as the blob's extreme points along the diagonals; cleaning up the blob rounds the corners, so those points sit inside the real corners and can cut through artwork (this clipped the bottom-left of Heart Energies and made the app think the drawing filled the page). `refine_quad` (Dec 12) fits a robust straight line to the middle 76% of each side and moves each corner to where neighbouring lines meet, but only if the move is under 2% of the image size; bigger moves happened when a side was fitted to bright cloth beside the page (Song of My Kingdom). In Swift, `Engine.detectPage` also asks Apple's `VNDetectDocumentSegmentationRequest`, scores each candidate outline by how often the inside is brighter than the outside along its border (`edgeScore`), and keeps the better one. Below a score of 0.3 it uses the whole photo.
+
+Slider mapping (`PhotoSettings.tone`): whitening w in 0...1 gives knee0 = 0.975 - 0.12w and knee1 = knee0 + 0.06 (default w = 0.5 gives 0.915 / 0.975, the fitted values). Contrast is a power applied after the knee. Vividness is a saturation multiplier.
+
+Coordinates: page corners ("quad") are in photo pixels, origin top-left, order top-left, top-right, bottom-right, bottom-left. Core Image uses a bottom-left origin; the flip happens only inside `Engine.straighten` and `Engine.loadCI`. `CPAnalysis` values are fractions of the page size so they apply to both the full-resolution page and the smaller preview copy.
+
+## 6. How the app is structured
+
+- `PhotoItem` (one per photo): url, name (for saved files), rotation (quarter turns clockwise), settings, quad (nil = find automatically), status.
+- `PageSession`: the heavy data for one photo (full-resolution page, 1400 px preview copy, analysis, lighting field). Only the selected photo keeps one in memory; export builds others on demand.
+- `AppModel`: all work runs on one serial background queue (`work`). `Ticket` objects cancel superseded loads and renders. UI state is published on the main thread.
+- Views: sidebar list (hover x, right-click "Remove from List" and the Delete key remove one photo; "Remove All" bar at the bottom; removing only clears the list, never deletes files), preview pane (Cleaned / Instagram 3:4 / Print / Transparent / Original switch, Rotate button, corner editor), inspector (Name, Framing, Color, Save). The Transparent view runs the preview through `cp_white_to_alpha` and shows it over a checkerboard. The Print view shows the print framing and, in the bar, the size and dpi.
+- Zoom (Dec 13): state lives in `AppModel` (`zoom`, 1 = fit, max 8; `zoomCenter`, the image point at the middle of the view, 0...1). `AppModel.displayRect` turns that into where the image sits. Pinch (`MagnificationGesture`), drag to pan, double-click (`SpatialTapGesture`) zooms to 3x on that spot or back to fit, Command-scroll zooms, two-finger scroll pans (a local `NSEvent` scroll-wheel monitor, active only while the pointer is over the preview), View menu Zoom In / Out / to Fit (Command =, -, 0), and the − / Fit / + buttons in the preview bar. Zoom resets to fit on changing photo, view or corner editing. Past 1.25x (`zoomedIn`) the preview is rendered from the full-resolution page and the Original view and corner editor use the full-resolution photo (`PageSession.originalFull()`, made on first use), so details are sharp. `ZoomView` draws only the visible part of the image (`CGImage.cropping`) so large zooms stay light. Corner dots stay the same size at any zoom.
+- Print size: `PrintSpec` / `PrintInfo` / `Engine.printLayout` / `Engine.printInfo` in Engine.swift; the size lives in `PhotoSettings` (`printWidth`, `printHeight`, `printMatchOrientation`); the on/off toggle (`printEnabled`, stored in UserDefaults) and the dpi text (`printSummary`) are in `AppModel`; controls in `PrintSizeControls` in Views.swift.
+
+Things that bit or nearly bit during development:
+- A struct named `Settings` clashes with SwiftUI's `Settings` scene; it is called `PhotoSettings`.
+- In the corner editor, `.gesture` must be attached before `.position`, otherwise every handle's drag area covers the whole view.
+- `onChange(of:) { value in }` (one parameter) is used because the target is macOS 13. It is deprecated on newer SDKs but compiles.
+- `cp_render` must be called once for the whole output region. Splitting it into strips breaks the feathering at the page boundary.
+- Bitmaps are created with `createCGImage` then drawn into a `CGContext` so row order is certain (top row first).
+- When reusing the selected photo's session for export, check `isLoading` so a stale session (after rotate or corner changes) is not used.
+
+## 7. Testing the C core on Linux
+
+Needs gcc, Python 3 with numpy, Pillow and opencv (`cv2`). From `CleanPage/tools/`:
+
+```
+gcc -O2 -shared -fPIC -o libcp.so ../Sources/cleanpage_core.c -lm
+python3 test_core.py "<path to Samples>"          # all samples; add words to filter by name
+python3 make_grid.py grid.jpg ""                  # overview of centered results ("" / " keep" / " IG")
+```
+
+`test_core.py` mimics what the Swift side does (page detect, perspective warp with OpenCV, analyze, layout, render, 3:4) and writes results to `out/`. Compare against the hand-cleaned files in `Samples/`. It does not exercise Apple's Vision detector or any Swift code.
+
+If you change the `CPAnalysis`, `CPTone` or `CPRect` structs, update the matching ctypes definitions in `test_core.py`.
+
+## 8. Status and known issues
+
+Working, confirmed by the user on Nov 16: the app builds, runs and cleans photos ("working well so far").
+
+Rotate button and Name field: built on Nov 16 and seen by the user. "Also rename the original file" toggle: compiled into the 8:26 AM build on Nov 16 (verified in the binary), but the user has not yet tried it. Per-side margin checkboxes and the reworked edge handling: built at 9:04 AM on Nov 16; the user reported it "working well so far". Transparent preview tab: built at 9:10 AM on Nov 16. Print size feature, photo removal, print PDF, welcome screen and the Dec 12 detection improvements: built successfully just after midnight on Dec 13. Zoom: written Dec 13, not yet compiled. If the next build fails, start with Zoom.swift and the zoom section of Model.swift.
+
+Known issues:
+- The `School of Love` card photographed on a glossy wood table gets the wrong page outline from the built-in finder (table glare). Since Dec 12 its title is kept but more wood shows (before, part of the title was cut away with the wood). Workaround: Adjust Corners. How Apple's detector does on it in the app is unknown.
+- Paper photographed on cloth of nearly the same brightness (Song of My Kingdom) can still give a slightly loose outline; the 2% corner limit keeps it from getting worse.
+- Faint perforation lines beside spiral holes can show as a very light dotted line near the binding edge.
+- `School of Love Storm`: the faint title at the very top is slightly clipped at the page edge.
+- With Contrast or Vividness pushed high, the mirrored paper tile in the margins can show a faint repeating pattern.
+- The built-in page finder assumes a roughly upright page (corners are the extreme points along the two diagonals).
+- At "Fit" the preview is rendered from a 1400 px copy, so very fine grain looks slightly cleaner there than in the saved file. Zoomed in past 1.25x it is rendered at full resolution.
+- If the page outline extends past the real paper edge onto a light background (Song of My Kingdom lies on cream cloth), the paper's edge line can remain as a faint streak inside the result, deeper than the 2% frame clean-up reaches. Workaround: Adjust Corners. A possible fix is snapping each outline side inward to a long edge-parallel line.
+- In "Center artwork" mode, Self-Portrait Creator (legs run off the bottom, coverage about 2%) now gets a bottom margin. The user's own version keeps the page; use "Keep page" or untick Bottom.
+- No undo.
+
+## 9. Ideas not yet done
+
+- A before/after split view.
+- Drag photos onto the Dock icon; remember window size.
+- Choose the paper tile by lowest variance rather than largest size, to reduce visible repetition.
+- Let the user drag the final crop rectangle directly, not only the page corners.
+- Signing and notarization if the app is ever shared more widely (needs a paid Apple Developer account).
+
+## 10. Change log
+
+- Nov 15: requirements gathered; Python prototype fitted to the samples; C core written and tested on 15 samples; Swift app and build script written.
+- Nov 16: first build succeeded on the user's Mac after accepting the Xcode license. Added Rotate, Name, and the rename-original toggle. Wrote this handoff.
+- Nov 16 (later): user reported Song of My Kingdom clipped on the right with no margin, and a shadow streak in a corner. Reworked edge handling in the C core (two-pass junk, coverage-based run-off, frame paint-out, no extra inset on bleeding sides), made hand-placed corners exact, added the per-side margin checkboxes. Core re-tested on 15 samples; built and confirmed by the user. Then added the Transparent preview tab.
+- Dec 12: added the print size feature (width and height in inches, dpi readout, Print preview tab, print-size JPEG with dpi stored). New C function `cp_layout_fit`. Then, at the user's request, made the size per piece instead of shared. Added removing single photos and "Remove All". Added the print PDF option. Replaced the bare empty state with a welcome guide (Welcome.swift, Resources/ images, build script copies Resources/). The first welcome example showed the bottom-left of Heart Energies clipped and no margin; traced to rounded page corners. Added `refine_quad` (straight-side corner fitting), the colour safeguard and the keep-artwork-in-binding-strip rule for edge trims. All 15 test samples re-checked; welcome example regenerated with a moderate margin (0.12, the app default stays 0.20).
+- Dec 13: added zoom and pan to the preview and the corner editor, with full-resolution detail when zoomed in.

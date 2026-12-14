@@ -1,0 +1,48 @@
+CLEAN PAGE
+
+Turns phone photos of drawings on white paper into clean, share-ready images.
+It works entirely offline. Your photos never leave your Mac.
+
+INSTALLING
+1. Drag "Clean Page" onto the Applications folder.
+2. The first time you open it, macOS will say it can't check the app, because it
+   was made by an individual and not registered with Apple. To allow it:
+   - Open System Settings > Privacy & Security.
+   - Scroll down to the message about Clean Page and click "Open Anyway".
+   - Confirm with your password or Touch ID.
+   (On older versions of macOS: right-click the app, choose Open, then Open.)
+   You only need to do this once.
+
+USING IT
+The first screen walks you through it, and Help > How to Use Clean Page brings
+it back any time.
+
+1. Drop photos (or a folder of photos) onto the window. To take one off the
+   list, point at it and click the x (or press Delete). "Remove All" at the
+   bottom of the list clears it. Removing never deletes your photo files.
+2. Clean Page finds the page, straightens it, whitens the paper, evens out the
+   lighting and removes shadows.
+3. Check each result. If a photo is sideways, click Rotate. If the framing is
+   off, click "Adjust Corners" and drag the four dots to the corners of the page.
+   To see details, zoom in: pinch, double-click a spot, use the magnifying-glass
+   buttons, or press Command and + or -. Drag or two-finger scroll to move
+   around; click Fit (or press Command 0) to see the whole image. Zoom works
+   while adjusting corners too, so you can place them exactly.
+   Type a new name in the Name box if you want the saved files named differently.
+   Tick "Also rename the original file" if the original photo should take that
+   name too.
+4. Choose "Center artwork" for an even margin all round, or "Keep page" to keep
+   the page as it is, empty space included. The "Add margin on" checkboxes let
+   you switch the margin on or off for each side.
+5. To print at a set size, tick "Print size version", then for each piece type
+   the width and height in inches under Print Size (or pick one from Sizes).
+   "Apply to All" copies a size to every piece. Clean Page shows the dpi this
+   photo gives at that size: 300 or more is great, 200 or more is good. The
+   Print tab shows how it will be framed. The saved file is named, for example,
+   "Name 8 x 10 in.jpg" and prints at exactly that size. Tick "Also save as PDF"
+   to get a PDF page of exactly that size too, handy for print shops.
+6. Click Save. Cleaned photos go into a "Cleaned" folder next to the originals.
+   Your original photos are never changed.
+
+Works best with crayon, pencil, pen or marker on white paper.
+Requires macOS 13 or later.

@@ -1,0 +1,90 @@
+#!/bin/bash
+# Builds Clean Page.app and Clean Page.dmg. Double-click to run. Needs Xcode (or its command line tools).
+cd "$(dirname "$0")" || exit 1
+APP="Clean Page"
+BUILD="build"
+LOG="$BUILD/build-log.txt"
+mkdir -p "$BUILD"
+: > "$LOG"
+
+say_fail() {
+    echo ""
+    echo "=============================================="
+    echo "  The build did not finish."
+    echo "  Details were saved to: CleanPage/$LOG"
+    echo "  Tell Claude the build failed and it can read that file."
+    echo "=============================================="
+    exit 1
+}
+
+echo "Building $APP…  (about a minute)"
+if ! xcrun --sdk macosx --show-sdk-path >/dev/null 2>>"$LOG"; then
+    if grep -qi "license" "$LOG"; then
+        echo ""
+        echo "Xcode is installed, but its license has not been accepted yet."
+        echo "To fix this, do ONE of the following, then run this build again:"
+        echo "  1. Open the Xcode app and click Agree when it asks, or"
+        echo "  2. Paste this line here and press Return (it asks for your Mac password):"
+        echo "       sudo xcodebuild -license accept"
+        exit 1
+    fi
+    echo "Xcode's build tools were not found." | tee -a "$LOG"
+    echo "Open Xcode once so it can finish installing, then run this again." | tee -a "$LOG"
+    say_fail
+fi
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+{ echo "SDK: $SDK"; xcrun swiftc --version; sw_vers; uname -m; } >>"$LOG" 2>&1
+
+BINARIES=()
+for ARCH in arm64 x86_64; do
+    echo "  • compiling for $ARCH"
+    if xcrun clang -O2 -c -arch "$ARCH" -mmacosx-version-min=13.0 -isysroot "$SDK" \
+            Sources/cleanpage_core.c -o "$BUILD/core-$ARCH.o" >>"$LOG" 2>&1 \
+       && xcrun swiftc -O -parse-as-library -target "$ARCH-apple-macos13.0" -sdk "$SDK" \
+            -import-objc-header Sources/cleanpage_core.h \
+            Sources/*.swift "$BUILD/core-$ARCH.o" -o "$BUILD/CleanPage-$ARCH" >>"$LOG" 2>&1; then
+        BINARIES+=("$BUILD/CleanPage-$ARCH")
+    else
+        echo "    ($ARCH build failed; see the log)" | tee -a "$LOG"
+    fi
+done
+if [ ! -f "$BUILD/CleanPage-$(uname -m)" ]; then say_fail; fi
+
+echo "  • assembling the app"
+BUNDLE="$BUILD/$APP.app"
+rm -rf "$BUNDLE" 2>>"$LOG"
+mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+if [ "${#BINARIES[@]}" -gt 1 ]; then
+    xcrun lipo -create "${BINARIES[@]}" -output "$BUNDLE/Contents/MacOS/CleanPage" >>"$LOG" 2>&1 || say_fail
+else
+    cp "${BINARIES[0]}" "$BUNDLE/Contents/MacOS/CleanPage" || say_fail
+    echo "Note: built for this Mac's processor type only." | tee -a "$LOG"
+fi
+cp Info.plist "$BUNDLE/Contents/Info.plist"
+if [ -d Resources ]; then cp Resources/* "$BUNDLE/Contents/Resources/" 2>>"$LOG"; fi
+if iconutil -c icns AppIcon.iconset -o "$BUNDLE/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1; then :; else echo "icon step skipped" >>"$LOG"; fi
+xattr -cr "$BUNDLE" >>"$LOG" 2>&1
+codesign --force --deep --sign - "$BUNDLE" >>"$LOG" 2>&1 || say_fail
+
+echo "  • creating the disk image"
+STAGE="$BUILD/dmg"
+rm -rf "$STAGE" 2>>"$LOG"
+mkdir -p "$STAGE"
+cp -R "$BUNDLE" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+cp "Read Me First.txt" "$STAGE/" 2>>"$LOG"
+rm -f "$APP.dmg"
+hdiutil create -volname "$APP" -srcfolder "$STAGE" -ov -format UDZO "$APP.dmg" >>"$LOG" 2>&1 || say_fail
+
+echo ""
+echo "=============================================="
+echo "  Done."
+echo "  App:        CleanPage/$BUNDLE"
+echo "  Disk image: CleanPage/$APP.dmg"
+echo "=============================================="
+# Close any copy of Clean Page that is still running (it would be the old version), then open the new one.
+if pkill -x CleanPage 2>/dev/null; then
+    echo "  (Closed the copy of Clean Page that was still open, so the new version can start.)"
+    sleep 1
+fi
+open "$BUNDLE"
