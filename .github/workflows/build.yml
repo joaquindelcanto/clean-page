@@ -9,6 +9,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only: this workflow can look at the code but cannot change the repository.
+# It never uses secrets, so it is safe for pull requests from other people.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-15

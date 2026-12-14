@@ -16,3 +16,21 @@ __pycache__/
 # Personal artwork photos used for testing: kept on this Mac only, not uploaded
 Samples/
 Tests/
+
+# Signing keys, certificates and passwords must never be committed.
+# They belong in GitHub's encrypted Actions secrets (Settings > Secrets and variables > Actions).
+*.p12
+*.pfx
+*.p8
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+*.pem
+*.key
+.env
+.env.*
+secrets/
+*private*key*
