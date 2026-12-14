@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds Clean Page.app and Clean Page.dmg. Double-click to run. Needs Xcode (or its command line tools).
+# Builds the Mac app: Clean Page.app and Clean Page.dmg. Double-click to run. Needs Xcode.
+# Uses the shared engine in ../Core and ../Shared (also used by the iPhone/iPad app).
 cd "$(dirname "$0")" || exit 1
 APP="Clean Page"
 BUILD="build"
@@ -11,7 +12,7 @@ say_fail() {
     echo ""
     echo "=============================================="
     echo "  The build did not finish."
-    echo "  Details were saved to: CleanPage/$LOG"
+    echo "  Details were saved to: macOS/$LOG"
     echo "  Tell Claude the build failed and it can read that file."
     echo "=============================================="
     exit 1
@@ -39,10 +40,10 @@ BINARIES=()
 for ARCH in arm64 x86_64; do
     echo "  • compiling for $ARCH"
     if xcrun clang -O2 -c -arch "$ARCH" -mmacosx-version-min=13.0 -isysroot "$SDK" \
-            Sources/cleanpage_core.c -o "$BUILD/core-$ARCH.o" >>"$LOG" 2>&1 \
+            ../Core/cleanpage_core.c -o "$BUILD/core-$ARCH.o" >>"$LOG" 2>&1 \
        && xcrun swiftc -O -parse-as-library -target "$ARCH-apple-macos13.0" -sdk "$SDK" \
-            -import-objc-header Sources/cleanpage_core.h \
-            Sources/*.swift "$BUILD/core-$ARCH.o" -o "$BUILD/CleanPage-$ARCH" >>"$LOG" 2>&1; then
+            -import-objc-header ../Core/cleanpage_core.h \
+            Sources/*.swift ../Shared/*.swift "$BUILD/core-$ARCH.o" -o "$BUILD/CleanPage-$ARCH" >>"$LOG" 2>&1; then
         BINARIES+=("$BUILD/CleanPage-$ARCH")
     else
         echo "    ($ARCH build failed; see the log)" | tee -a "$LOG"
@@ -79,8 +80,8 @@ hdiutil create -volname "$APP" -srcfolder "$STAGE" -ov -format UDZO "$APP.dmg" >
 echo ""
 echo "=============================================="
 echo "  Done."
-echo "  App:        CleanPage/$BUNDLE"
-echo "  Disk image: CleanPage/$APP.dmg"
+echo "  App:        macOS/$BUNDLE"
+echo "  Disk image: macOS/$APP.dmg"
 echo "=============================================="
 # Close any copy of Clean Page that is still running (it would be the old version), then open the new one.
 if pkill -x CleanPage 2>/dev/null; then

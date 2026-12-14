@@ -1,6 +1,6 @@
 import ctypes as C, numpy as np, cv2, os, sys, io, time, glob
 from PIL import Image, ImageOps, ImageCms
-# build first:  gcc -O2 -shared -fPIC -o libcp.so ../Sources/cleanpage_core.c -lm
+# build first:  gcc -O2 -shared -fPIC -o libcp.so ../Core/cleanpage_core.c -lm
 L = C.CDLL(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'libcp.so'))
 class Tone(C.Structure): _fields_=[('knee0',C.c_float),('knee1',C.c_float),('contrast',C.c_float),('saturation',C.c_float)]
 class An(C.Structure): _fields_=[(n,C.c_float) for n in ('trimL','trimR','trimT','trimB','boxX0','boxY0','boxX1','boxY1')]+[(n,C.c_int32) for n in ('bleedL','bleedR','bleedT','bleedB','hasArt')]+[(n,C.c_float) for n in ('patchX','patchY','patchW','patchH','coverL','coverR','coverT','coverB')]
