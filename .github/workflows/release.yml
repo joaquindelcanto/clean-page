@@ -8,21 +8,33 @@ name: Release Mac app
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:   # re-run a release by hand, e.g. on an Intel machine when Apple Silicon ones are busy
+    inputs:
+      tag:
+        description: "Existing version tag to build, e.g. v1.1"
+        required: true
+      runner:
+        description: "GitHub machine to build on"
+        default: macos-15
 
 permissions:
   contents: write
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ env.TAG }}
           fetch-depth: 0   # full history, to count commits for the build number
 
       - name: Work out the version
         run: |
-          echo "CP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "CP_VERSION=${TAG#v}" >> "$GITHUB_ENV"
           echo "CP_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
 
       - name: Build
@@ -33,9 +45,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp "macOS/Clean Page.dmg" Clean-Page.dmg
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --title "Clean Page $CP_VERSION" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" Clean-Page.dmg --clobber
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "Clean Page $CP_VERSION" --generate-notes
+          gh release upload "$TAG" Clean-Page.dmg --clobber
 
       - name: Keep the build log
         if: always()

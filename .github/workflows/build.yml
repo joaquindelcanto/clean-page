@@ -8,6 +8,10 @@ on:
     paths: ['Core/**', 'Shared/**', 'macOS/**', '.github/workflows/build.yml']
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub machine to build on (macos-15-intel if Apple Silicon machines are busy)"
+        default: macos-15
 
 # Read-only: this workflow can look at the code but cannot change the repository.
 # It never uses secrets, so it is safe for pull requests from other people.
@@ -16,7 +20,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 
