@@ -73,7 +73,7 @@ There is no Xcode project for the Mac app. The build script compiles the sources
 - Print size (added Dec 12): the user types a width and height in inches (or picks from Sizes: 4x6, 5x7, 8x10, 8.5x11, 11x14, 12x16, 16x20, 18x24). The size is set per piece (in `PhotoSettings`, default 8 x 10, copied by Apply to All and cleared by Reset), at the user's request on Dec 12. The "Print size version" toggle in the Save section is global, like the Instagram and PNG toggles, and reveals the per-piece "Print Size" section in the inspector. "Turn to match the artwork" (per piece, on by default) uses the size sideways for landscape artwork. The framing is grown to that proportion the same way as the 3:4 version (paper added on sides with room; trimmed only if the artwork runs off both opposite sides). The app shows the photo's native dpi at that size with a plain-language rating (300+ great, 200+ good, 150+ fine for casual prints, below that low). The saved file `Name 8 x 10 in.jpg` is resampled to a whole-number dpi (the native dpi, capped at 600), so it is exactly W x H inches, with the dpi stored in the file (DPI, JFIF and TIFF fields). It is never enlarged to fake a higher dpi. Optional "Also save as PDF" (global toggle `printPDF`, under "Print size version") also writes `Name 8 x 10 in.pdf`: one page exactly W x H inches (72 points per inch) with the same image filling it, embedded as JPEG via `CGImage(jpegDataProviderSource:)` so the PDF stays small (`Engine.writePDF`).
 - Welcome screen (Dec 12, user's choices): shown whenever the list is empty (sidebar hidden then), and as a sheet from Help > How to Use Clean Page. Content: icon and name, one-line purpose, a before/after of the user's own Heart Energies (they agreed friends will see it), three steps (Add photos, Check each one, Save), Choose Photos button, four photo-taking tips, and the offline/privacy line. Kept simple and minimal at the user's request; no list of export formats.
 - Saved projects (Dec 14, user's request, on both Mac and iPhone/iPad): every photo in the list is a saved project. Its name, rotation, hand-placed corners and all settings are written to disk shortly after each change and restored at launch, so the user can return to a piece later. Removing a photo (x on the row, right-click, Delete key, Remove All) asks for confirmation first, then forgets the project; the photo file is never deleted. No iCloud sync between devices for now (user's decision).
-- Distribution: unsigned (ad-hoc signed) .dmg for the user and a few friends. No Apple Developer account. Friends approve it once via System Settings > Privacy & Security > Open Anyway.
+- Distribution (Mac): unsigned (ad-hoc signed) .dmg for the user and a few friends. Friends approve it once via System Settings > Privacy & Security > Open Anyway. The user joined the Apple Developer Program on Dec 14 (for the iPhone/iPad app and TestFlight), so the Mac app could also be signed and notarized later.
 
 ## 5. How the processing works
 
@@ -172,7 +172,7 @@ Known issues:
 - Drag photos onto the Dock icon; remember window size.
 - Choose the paper tile by lowest variance rather than largest size, to reduce visible repetition.
 - Let the user drag the final crop rectangle directly, not only the page corners.
-- Signing and notarization if the app is ever shared more widely (needs a paid Apple Developer account).
+- Signing and notarization of the Mac app (the user now has an Apple Developer account).
 
 ## 10. Change log
 
