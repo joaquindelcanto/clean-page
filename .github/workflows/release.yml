@@ -1,5 +1,5 @@
-# Publishes a new version. Runs when a version tag such as v1.2 is pushed,
-# or when a release with a new tag is created on GitHub's Releases page.
+# Publishes a new version. Runs when a release is published on GitHub's Releases page
+# (with a new tag such as v1.2), or when a version tag is pushed.
 #
 # Attached to the release:
 #   Clean-Page.dmg  the app. This link always gives the newest version:
@@ -15,6 +15,8 @@ name: Release Mac app
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]   # a release made on GitHub's Releases page
   workflow_dispatch:   # re-run a release by hand, e.g. on an Intel machine when Apple Silicon ones are busy
     inputs:
       tag:
@@ -26,6 +28,11 @@ on:
 
 permissions:
   contents: write
+
+# One release build per version at a time (making a release on the Releases page can also count as a tag push).
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   release:
