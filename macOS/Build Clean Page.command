@@ -35,6 +35,8 @@ if ! xcrun --sdk macosx --show-sdk-path >/dev/null 2>>"$LOG"; then
     say_fail
 fi
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
+. ./Sparkle.sh
+fetch_sparkle "$LOG" || say_fail
 { echo "SDK: $SDK"; xcrun swiftc --version; sw_vers; uname -m; } >>"$LOG" 2>&1
 
 BINARIES=()
@@ -44,6 +46,7 @@ for ARCH in arm64 x86_64; do
             ../Core/cleanpage_core.c -o "$BUILD/core-$ARCH.o" >>"$LOG" 2>&1 \
        && xcrun swiftc -O -parse-as-library -target "$ARCH-apple-macos13.0" -sdk "$SDK" \
             -import-objc-header ../Core/cleanpage_core.h \
+            -F "$SPARKLE" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
             Sources/*.swift ../Shared/*.swift "$BUILD/core-$ARCH.o" -o "$BUILD/CleanPage-$ARCH" >>"$LOG" 2>&1; then
         BINARIES+=("$BUILD/CleanPage-$ARCH")
     else
@@ -55,7 +58,7 @@ if [ ! -f "$BUILD/CleanPage-$(uname -m)" ]; then say_fail; fi
 echo "  • assembling the app"
 BUNDLE="$BUILD/$APP.app"
 rm -rf "$BUNDLE" 2>>"$LOG"
-mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources" "$BUNDLE/Contents/Frameworks"
 if [ "${#BINARIES[@]}" -gt 1 ]; then
     xcrun lipo -create "${BINARIES[@]}" -output "$BUNDLE/Contents/MacOS/CleanPage" >>"$LOG" 2>&1 || say_fail
 else
@@ -63,16 +66,21 @@ else
     echo "Note: built for this Mac's processor type only." | tee -a "$LOG"
 fi
 cp Info.plist "$BUNDLE/Contents/Info.plist"
-# Release builds on GitHub pass the version number (from the release tag, e.g. v1.2 -> 1.2).
+# The build number is the number of commits, so every new version has a higher one (updates compare it).
+# Release builds on GitHub also pass the version name (from the release tag, e.g. v1.2 -> 1.2).
+CP_BUILD="${CP_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+plutil -replace CFBundleVersion -string "$CP_BUILD" "$BUNDLE/Contents/Info.plist" >>"$LOG" 2>&1 || say_fail
 if [ -n "$CP_VERSION" ]; then
     plutil -replace CFBundleShortVersionString -string "$CP_VERSION" "$BUNDLE/Contents/Info.plist" >>"$LOG" 2>&1 || say_fail
-    plutil -replace CFBundleVersion -string "${CP_BUILD:-1}" "$BUNDLE/Contents/Info.plist" >>"$LOG" 2>&1 || say_fail
-    echo "Version $CP_VERSION (build ${CP_BUILD:-1})" >>"$LOG"
 fi
+echo "Version ${CP_VERSION:-(from Info.plist)}, build $CP_BUILD" >>"$LOG"
 if [ -d Resources ]; then cp Resources/* "$BUNDLE/Contents/Resources/" 2>>"$LOG"; fi
 if iconutil -c icns AppIcon.iconset -o "$BUNDLE/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1; then :; else echo "icon step skipped" >>"$LOG"; fi
+ditto "$SPARKLE/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework" >>"$LOG" 2>&1 || say_fail
 xattr -cr "$BUNDLE" >>"$LOG" 2>&1
-codesign --force --deep --sign - "$BUNDLE" >>"$LOG" 2>&1 || say_fail
+# Sign the app itself (ad hoc, no Apple certificate). Sparkle keeps its own signature.
+codesign --force --sign - "$BUNDLE" >>"$LOG" 2>&1 || say_fail
+codesign --verify --deep --strict "$BUNDLE" >>"$LOG" 2>&1 || { echo "The finished app did not pass the signature check." | tee -a "$LOG"; say_fail; }
 
 echo "  • creating the disk image"
 STAGE="$BUILD/dmg"

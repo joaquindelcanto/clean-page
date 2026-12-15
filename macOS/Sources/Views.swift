@@ -3,6 +3,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationDidFinishLaunching(_ notification: Notification) { Updates.shared.start() }
 }
 
 @main
@@ -17,6 +18,9 @@ struct CleanPageApp: App {
                 .frame(minWidth: 980, minHeight: 640)
         }
         .commands {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton()
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Add Photos…") { model.showOpenPanel() }
                     .keyboardShortcut("o", modifiers: .command)

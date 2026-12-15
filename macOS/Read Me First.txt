@@ -13,6 +13,13 @@ INSTALLING
    (On older versions of macOS: right-click the app, choose Open, then Open.)
    You only need to do this once.
 
+UPDATES
+Clean Page checks for a new version once a day and asks before installing it.
+You can also choose Clean Page > Check for Updates… at any time. Your list of
+photos and their settings are kept when it updates.
+The newest version can always be downloaded from:
+https://github.com/joaquindelcanto/clean-page/releases/latest
+
 USING IT
 The first screen walks you through it, and Help > How to Use Clean Page brings
 it back any time.

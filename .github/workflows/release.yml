@@ -1,8 +1,15 @@
 # Publishes a new version. Runs when a version tag such as v1.2 is pushed,
 # or when a release with a new tag is created on GitHub's Releases page.
-# The .dmg is attached to the release as Clean-Page.dmg, so this link always
-# gives the newest version:
-#   https://github.com/joaquindelcanto/clean-page/releases/latest/download/Clean-Page.dmg
+#
+# Attached to the release:
+#   Clean-Page.dmg  the app. This link always gives the newest version:
+#                   https://github.com/joaquindelcanto/clean-page/releases/latest/download/Clean-Page.dmg
+#   appcast.xml     what copies of Clean Page read to find out about updates (SUFeedURL in Info.plist).
+#                   It describes this version and carries its EdDSA signature.
+#
+# The update is signed with the SPARKLE_PRIVATE_KEY secret (set up once with "Set Up Updates.command").
+# The release notes shown in the app's update window come from the release text on GitHub,
+# or from the tag's message when the release does not exist yet.
 name: Release Mac app
 
 on:
@@ -26,6 +33,7 @@ jobs:
     timeout-minutes: 30
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -34,20 +42,100 @@ jobs:
 
       - name: Work out the version
         run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"   # keep the tag's own message
           echo "CP_VERSION=${TAG#v}" >> "$GITHUB_ENV"
           echo "CP_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+
+      - name: Check the update key
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          PUB="$(plutil -extract SUPublicEDKey raw macOS/Info.plist)"
+          if [ "$PUB" = "SET-UP-UPDATES-FIRST" ]; then
+            echo "::error::Updates are not set up yet: run macOS/Set Up Updates.command first."; exit 1
+          fi
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "::error::The SPARKLE_PRIVATE_KEY secret is missing."; exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography
+          # The secret must belong to the public key in Info.plist, or no copy could ever install this update.
+          PUB="$PUB" "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import base64, os, sys
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from cryptography.hazmat.primitives import serialization
+          raw = base64.b64decode(os.environ["SPARKLE_PRIVATE_KEY"].strip())
+          if len(raw) == 32:
+              pub = Ed25519PrivateKey.from_private_bytes(raw).public_key().public_bytes(
+                  serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+          elif len(raw) == 96:
+              pub = raw[64:]
+          else:
+              sys.exit("::error::SPARKLE_PRIVATE_KEY is not a Sparkle key.")
+          if base64.b64encode(pub).decode() != os.environ["PUB"]:
+              sys.exit("::error::SPARKLE_PRIVATE_KEY does not match SUPublicEDKey in macOS/Info.plist.")
+          print("The update key matches Info.plist.")
+          PY
 
       - name: Build
         run: bash "macOS/Build Clean Page.command"
 
-      - name: Publish
+      - name: Sign the update
         env:
-          GH_TOKEN: ${{ github.token }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           cp "macOS/Clean Page.dmg" Clean-Page.dmg
+          . macOS/Sparkle.sh
+          SIG="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "macOS/$SPARKLE/bin/sign_update" -p --ed-key-file - Clean-Page.dmg)"
+          [ -n "$SIG" ] || { echo "::error::Signing the update failed."; exit 1; }
+          echo "SIG=$SIG" >> "$GITHUB_ENV"
+          echo "LENGTH=$(stat -f%z Clean-Page.dmg)" >> "$GITHUB_ENV"
+
+      - name: Release notes
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release view "$TAG" --json body --jq .body > notes.md
+          else
+            git tag -l --format='%(contents)' "$TAG" | sed '/-----BEGIN PGP/,$d' > notes.md
+          fi
+          if [ -z "$(tr -d '[:space:]' < notes.md)" ]; then echo "Improvements and fixes." > notes.md; fi
+          cat notes.md
+
+      - name: Write appcast.xml
+        run: |
+          python3 - <<'PY'
+          import os, html, email.utils
+          e = os.environ
+          repo = "https://github.com/joaquindelcanto/clean-page"
+          notes = open("notes.md").read().replace("]]>", "]] >")
+          xml = f'''<?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>Clean Page</title>
+              <link>{repo}</link>
+              <item>
+                <title>Version {html.escape(e["CP_VERSION"])}</title>
+                <pubDate>{email.utils.formatdate(usegmt=True)}</pubDate>
+                <sparkle:version>{e["CP_BUILD"]}</sparkle:version>
+                <sparkle:shortVersionString>{html.escape(e["CP_VERSION"])}</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+                <description sparkle:format="markdown"><![CDATA[{notes}]]></description>
+                <enclosure url="{repo}/releases/download/{html.escape(e["TAG"])}/Clean-Page.dmg"
+                           length="{e["LENGTH"]}" type="application/octet-stream"
+                           sparkle:edSignature="{e["SIG"]}"/>
+              </item>
+            </channel>
+          </rss>
+          '''
+          open("appcast.xml", "w").write("\n".join(l[10:] if l.startswith(" " * 10) else l for l in xml.splitlines()) + "\n")
+          PY
+          cat appcast.xml
+
+      - name: Publish
+        run: |
           gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --title "Clean Page $CP_VERSION" --generate-notes
-          gh release upload "$TAG" Clean-Page.dmg --clobber
+            || gh release create "$TAG" --title "Clean Page $CP_VERSION" --notes-file notes.md
+          gh release upload "$TAG" Clean-Page.dmg appcast.xml --clobber
 
       - name: Keep the build log
         if: always()
