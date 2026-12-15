@@ -16,7 +16,7 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>SUFeedURL</key><string>https://github.com/joaquindelcanto/clean-page/releases/latest/download/appcast.xml</string>
-    <key>SUPublicEDKey</key><string>SET-UP-UPDATES-FIRST</string>
+    <key>SUPublicEDKey</key><string>Mif+5XN9LQx0hrQYvrWDEC2dLbA8++HerlRn1wB5E3o=</string>
     <key>SUEnableAutomaticChecks</key><true/>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
     <key>NSHumanReadableCopyright</key><string>Works entirely offline. Your photos never leave this Mac.</string>
