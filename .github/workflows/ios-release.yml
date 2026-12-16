@@ -1,0 +1,122 @@
+# Builds the iPhone/iPad app, signs it for the App Store and uploads it to TestFlight.
+#
+# Runs when a release is published on the Releases page (with the same version as the release),
+# or by hand: Actions > "TestFlight: iPhone and iPad app" > Run workflow.
+# After Apple has processed the build (about 10-30 minutes), it appears in the TestFlight app for testers.
+#
+# Needs three secrets, added once with "iOS/Set Up TestFlight.command":
+#   ASC_KEY_ID     App Store Connect API key ID          ASC_ISSUER_ID  its issuer ID
+#   ASC_KEY_P8     the key file (AuthKey_….p8), base64
+# With the key (Admin access), Xcode signs with Apple's cloud-managed distribution certificate and makes the
+# App Store provisioning profile itself, so no certificate or profile is stored anywhere.
+# Never run this on pull requests: it uses secrets.
+name: "TestFlight: iPhone and iPad app"
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version shown to testers (for example 1.2)"
+        required: true
+        default: "1.2"
+      runner:
+        description: "GitHub machine to build on"
+        default: macos-26-intel
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  XCODEGEN: 2.49.1     # XcodeGen version, from https://github.com/yonaskolb/XcodeGen/releases
+
+jobs:
+  testflight:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the secrets
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=""
+          [ -n "$ASC_KEY_ID" ] || missing="$missing ASC_KEY_ID"
+          [ -n "$ASC_ISSUER_ID" ] || missing="$missing ASC_ISSUER_ID"
+          [ -n "$ASC_KEY_P8" ] || missing="$missing ASC_KEY_P8"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets:$missing. Run iOS/Set Up TestFlight.command on the Mac first."
+            exit 1
+          fi
+      - name: Version and build number
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="${{ inputs.version }}"; fi
+          # build numbers must always go up: commits so far, then this workflow's run number
+          BUILD="$(git rev-list --count HEAD).${{ github.run_number }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "Clean Page $VERSION ($BUILD)"
+      - name: Tools
+        run: |
+          # XcodeGen's ready-made release (Homebrew would build it from source on Intel machines)
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+          xcodebuild -version
+      - name: Make the Xcode project
+        working-directory: iOS
+        run: xcodegen generate
+      - name: Install the API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: iOS
+        run: |
+          set -o pipefail
+          xcodebuild archive -project CleanPage.xcodeproj -scheme CleanPage -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/CleanPage.xcarchive \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log || { grep -B2 -A6 "error:" archive.log | head -150; exit 1; }
+      - name: Sign and upload to TestFlight
+        working-directory: iOS
+        run: |
+          cat > ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>65X6425BY6</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+            <key>testFlightInternalTestingOnly</key><false/>
+          </dict></plist>
+          EOF
+          set -o pipefail
+          xcodebuild -exportArchive -archivePath build/CleanPage.xcarchive -exportOptionsPlist ExportOptions.plist \
+            -exportPath build/export -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee export.log | grep -vE "^\s*$" | tail -40
+          grep -qE "EXPORT SUCCEEDED|Upload succeeded|Uploaded" export.log || { echo "::error::The upload to App Store Connect failed; see the log above."; exit 1; }
+          echo "Uploaded Clean Page $VERSION ($BUILD). It appears in TestFlight once Apple has processed it."
+      - name: Remove the API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

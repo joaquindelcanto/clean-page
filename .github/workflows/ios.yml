@@ -22,6 +22,9 @@ on:
 permissions:
   contents: read
 
+env:
+  XCODEGEN: 2.49.1     # XcodeGen version, from https://github.com/yonaskolb/XcodeGen/releases
+
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
@@ -30,7 +33,11 @@ jobs:
       - uses: actions/checkout@v5
       - name: Tools
         run: |
-          brew install xcodegen
+          # XcodeGen's ready-made release (Homebrew would build it from source on Intel machines)
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
           xcodebuild -version
       - name: Make the Xcode project
         working-directory: iOS
