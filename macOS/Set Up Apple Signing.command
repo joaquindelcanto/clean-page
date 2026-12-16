@@ -69,11 +69,15 @@ while [ -z "$IDENTITY" ]; do
     else
         echo ""
         echo "   The certificate isn't in your Keychain yet (or isn't paired with its key)."
-        echo "   Check that you double-clicked the downloaded .cer file on this same Mac,"
-        echo "   then try again. If it keeps failing, tell Claude."
-        pause "   Press Return to go through the steps again."
+        echo "   Check that you double-clicked the downloaded .cer file on this same Mac, and add"
+        echo "   Apple's intermediate certificate: double-click DeveloperIDG2CA.cer from"
+        echo "   https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer (choose login)."
+        echo "   If it keeps failing, tell Claude."
+        pause "   Press Return to check again."
+        IDENTITY="$(find_identity)"   # it may have been fixed meanwhile (e.g. Apple's intermediate certificate added)
     fi
 done
+rm -f "$CSR"   # only the request; the certificate and its private key are in the Keychain
 TEAM_ID="$(printf '%s' "$IDENTITY" | sed -n 's/.*(\([A-Z0-9]\{10\}\))$/\1/p')"
 echo "   Found: $IDENTITY"
 if [ -z "$TEAM_ID" ]; then echo "   Could not read the Team ID from it. Tell Claude."; quit; fi
