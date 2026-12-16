@@ -1,0 +1,229 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace CleanPage;
+
+// Saved projects: each photo the user is working on is kept with its corners, framing and settings, so it can be
+// reopened exactly as it was left. Same file format as the Mac (Shared/Projects.swift):
+//   <data folder>/Clean Page/Projects/<id>/project.json
+// The data folder is %LOCALAPPDATA% on Windows and ~/.local/share on Linux.
+
+/// One saved piece.
+public sealed class ProjectRecord
+{
+    public Guid Id;
+    public DateTime Created = DateTime.UtcNow;
+    public DateTime Modified = DateTime.UtcNow;
+    public string Name = "Artwork";             // used for the saved files
+    public int Rotation;                        // quarter turns clockwise
+    public float[]? Quad;                       // page corners placed by hand (TL,TR,BR,BL x,y); null = find automatically
+    public PhotoSettings Settings = new();
+    public string? SourcePath;                  // the user's own photo file
+
+    const string DateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+
+    public string ToJson()
+    {
+        var s = Settings;
+        var settings = new JsonObject
+        {
+            ["contrast"] = s.Contrast, ["keepPage"] = s.KeepPage, ["margin"] = s.Margin,
+            ["printHeight"] = s.PrintHeight, ["printMatchOrientation"] = s.PrintMatchOrientation, ["printWidth"] = s.PrintWidth,
+            ["vividness"] = s.Vividness, ["whitening"] = s.Whitening,
+        };
+        if (s.MarginL is bool l) settings["marginL"] = l;
+        if (s.MarginR is bool r) settings["marginR"] = r;
+        if (s.MarginT is bool t) settings["marginT"] = t;
+        if (s.MarginB is bool b) settings["marginB"] = b;
+        var o = new JsonObject
+        {
+            ["created"] = Created.ToUniversalTime().ToString(DateFormat, CultureInfo.InvariantCulture),
+            ["id"] = Id.ToString().ToUpperInvariant(),
+            ["modified"] = Modified.ToUniversalTime().ToString(DateFormat, CultureInfo.InvariantCulture),
+            ["name"] = Name,
+            ["rotation"] = Rotation,
+            ["settings"] = settings,
+        };
+        if (Quad is { Length: 8 } q)
+        {
+            var arr = new JsonArray();
+            for (int i = 0; i < 4; i++) arr.Add(new JsonArray(q[2 * i], q[2 * i + 1]));     // the Mac writes points as [x, y]
+            o["quad"] = arr;
+        }
+        if (SourcePath != null) o["sourcePath"] = SourcePath;
+        return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// Every field falls back to its default, so older or newer project files always open.
+    public static ProjectRecord? FromJson(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject o) return null;
+            if (!Guid.TryParse(Str(o, "id"), out var id)) return null;
+            var r = new ProjectRecord { Id = id };
+            r.Created = Date(o, "created") ?? DateTime.UtcNow;
+            r.Modified = Date(o, "modified") ?? r.Created;
+            r.Name = Str(o, "name") ?? "Artwork";
+            r.Rotation = (int)(Num(o, "rotation") ?? 0);
+            if (o["quad"] is JsonArray qa && qa.Count == 4)
+            {
+                var q = new float[8];
+                bool ok = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (qa[i] is JsonArray p && p.Count == 2) { q[2 * i] = (float)p[0]!.GetValue<double>(); q[2 * i + 1] = (float)p[1]!.GetValue<double>(); }
+                    else ok = false;
+                }
+                if (ok) r.Quad = q;
+            }
+            if (o["settings"] is JsonObject s)
+            {
+                var d = new PhotoSettings();
+                r.Settings = d with
+                {
+                    KeepPage = Bool(s, "keepPage") ?? d.KeepPage,
+                    Margin = Num(s, "margin") ?? d.Margin,
+                    Whitening = Num(s, "whitening") ?? d.Whitening,
+                    Contrast = Num(s, "contrast") ?? d.Contrast,
+                    Vividness = Num(s, "vividness") ?? d.Vividness,
+                    MarginL = Bool(s, "marginL"), MarginR = Bool(s, "marginR"), MarginT = Bool(s, "marginT"), MarginB = Bool(s, "marginB"),
+                    PrintWidth = Num(s, "printWidth") ?? d.PrintWidth,
+                    PrintHeight = Num(s, "printHeight") ?? d.PrintHeight,
+                    PrintMatchOrientation = Bool(s, "printMatchOrientation") ?? d.PrintMatchOrientation,
+                };
+            }
+            r.SourcePath = Str(o, "sourcePath");
+            return r;
+        }
+        catch { return null; }
+    }
+
+    static string? Str(JsonObject o, string k) { try { return o[k]?.GetValue<string>(); } catch { return null; } }
+    static double? Num(JsonObject o, string k) { try { return o[k]?.GetValue<double>(); } catch { return null; } }
+    static bool? Bool(JsonObject o, string k) { try { return o[k]?.GetValue<bool>(); } catch { return null; } }
+    static DateTime? Date(JsonObject o, string k)
+    {
+        var s = Str(o, k);
+        return s != null && DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+    }
+}
+
+/// Reads and writes saved projects. Writes happen on a background thread, one at a time.
+public sealed class ProjectStore
+{
+    public static readonly string DataRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Clean Page");
+
+    public static ProjectStore Shared { get; } = new();
+
+    public string Root { get; }
+    readonly object gate = new();
+    Task chain = Task.CompletedTask;
+
+    public ProjectStore(string? root = null)
+    {
+        Root = root ?? Path.Combine(DataRoot, "Projects");
+        try { Directory.CreateDirectory(Root); } catch { }
+    }
+
+    public string Folder(Guid id) => Path.Combine(Root, id.ToString().ToUpperInvariant());
+
+    void Enqueue(Action job)
+    {
+        lock (gate) chain = chain.ContinueWith(_ => { try { job(); } catch { } }, TaskScheduler.Default);
+    }
+
+    /// Waits for pending writes (used when the app quits).
+    public void Flush() { Task t; lock (gate) t = chain; t.Wait(TimeSpan.FromSeconds(5)); }
+
+    /// All saved projects, oldest first.
+    public List<ProjectRecord> LoadAll()
+    {
+        var list = new List<ProjectRecord>();
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(Root))
+            {
+                try
+                {
+                    var file = Path.Combine(dir, "project.json");
+                    if (File.Exists(file) && ProjectRecord.FromJson(File.ReadAllText(file)) is { } r) list.Add(r);
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return list.OrderBy(r => r.Created).ToList();
+    }
+
+    public void Save(ProjectRecord record)
+    {
+        record.Modified = DateTime.UtcNow;
+        string json = record.ToJson();
+        string dir = Folder(record.Id);
+        Enqueue(() =>
+        {
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "project.json"), tmp = file + ".part";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, file, overwrite: true);
+        });
+    }
+
+    /// Forgets a project. Only the project's own folder is removed; the user's photo files are never touched.
+    public void Delete(Guid id)
+    {
+        string dir = Folder(id);
+        Enqueue(() => { if (Directory.Exists(dir)) Directory.Delete(dir, true); });
+    }
+}
+
+/// The app-wide choices (Save options, folder), kept in <data folder>/Clean Page/preferences.json.
+public sealed class Preferences
+{
+    public bool AlsoInstagram = true;
+    public bool AlsoPNG;
+    public bool RenameOriginals;
+    public bool PrintEnabled;
+    public bool PrintPDF;
+    public string? SkippedVersion;          // "don't remind me" for this update
+
+    static string FilePath => Path.Combine(ProjectStore.DataRoot, "preferences.json");
+
+    public static Preferences Load()
+    {
+        var p = new Preferences();
+        try
+        {
+            if (File.Exists(FilePath) && JsonNode.Parse(File.ReadAllText(FilePath)) is JsonObject o)
+            {
+                p.AlsoInstagram = o["alsoInstagram"]?.GetValue<bool>() ?? p.AlsoInstagram;
+                p.AlsoPNG = o["alsoPNG"]?.GetValue<bool>() ?? p.AlsoPNG;
+                p.RenameOriginals = o["renameOriginals"]?.GetValue<bool>() ?? p.RenameOriginals;
+                p.PrintEnabled = o["printEnabled"]?.GetValue<bool>() ?? p.PrintEnabled;
+                p.PrintPDF = o["printPDF"]?.GetValue<bool>() ?? p.PrintPDF;
+                p.SkippedVersion = o["skippedVersion"]?.GetValue<string>();
+            }
+        }
+        catch { }
+        return p;
+    }
+
+    public void Save()
+    {
+        var o = new JsonObject
+        {
+            ["alsoInstagram"] = AlsoInstagram, ["alsoPNG"] = AlsoPNG, ["renameOriginals"] = RenameOriginals,
+            ["printEnabled"] = PrintEnabled, ["printPDF"] = PrintPDF,
+        };
+        if (SkippedVersion != null) o["skippedVersion"] = SkippedVersion;
+        try
+        {
+            Directory.CreateDirectory(ProjectStore.DataRoot);
+            File.WriteAllText(FilePath, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+}

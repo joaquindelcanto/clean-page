@@ -34,3 +34,10 @@ Tests/
 .env.*
 secrets/
 *private*key*
+
+# .NET (Windows and Linux apps)
+bin/
+obj/
+*.user
+.vs/
+desktop/out/

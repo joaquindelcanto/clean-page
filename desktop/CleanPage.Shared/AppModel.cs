@@ -1,0 +1,745 @@
+using System.Collections.Concurrent;
+
+namespace CleanPage;
+
+/// One photo in the list. It is a saved project: every change is written to disk shortly after it happens.
+public sealed class PhotoItem
+{
+    public enum State { New, Exported, Failed }
+
+    public Guid Id { get; }
+    public DateTime Created { get; }
+    string path, name;
+    int rotation;
+    float[]? quad;
+    PhotoSettings settings = new();
+
+    public string Path { get => path; set { path = value; Changed(); } }
+    public string Name { get => name; set { if (name != value) { name = value; Changed(); } } }
+    public int Rotation { get => rotation; set { rotation = value; Changed(); } }          // quarter turns clockwise
+    public float[]? Quad { get => quad; set { quad = value; Changed(); } }                // null = find the page automatically
+    public PhotoSettings Settings { get => settings; set { if (!settings.Equals(value)) { settings = value; Changed(); } } }
+    public State Status { get; set; } = State.New;
+    public bool Missing { get; set; }                         // the original photo could not be found
+    public PixelBuffer? Thumbnail { get; set; }
+    internal Action<PhotoItem>? OnChange;
+
+    public PhotoItem(string path, DateTime created)
+    {
+        Id = Guid.NewGuid();
+        Created = created;
+        this.path = path;
+        name = Names.BaseName(path);
+    }
+
+    public PhotoItem(ProjectRecord r)
+    {
+        Id = r.Id; Created = r.Created; path = r.SourcePath ?? ""; name = r.Name;
+        rotation = r.Rotation; quad = r.Quad; settings = r.Settings;
+        Missing = string.IsNullOrEmpty(path) || !File.Exists(path);
+    }
+
+    public ProjectRecord Record => new()
+    {
+        Id = Id, Created = Created, Name = Name, Rotation = Rotation, Quad = Quad, Settings = Settings, SourcePath = Path,
+    };
+
+    void Changed() => OnChange?.Invoke(this);
+}
+
+/// What changed, so a screen can refresh only what it needs.
+[Flags]
+public enum Change
+{
+    None = 0,
+    Items = 1,          // photos added or removed
+    Selection = 2,
+    Preview = 4,
+    Loading = 8,
+    Message = 16,
+    Exporting = 32,
+    Corners = 64,       // corner editing started, ended, or a corner moved
+    Zoom = 128,
+    Item = 256,         // the selected photo's name, settings or margins changed
+    Rows = 512,         // a row's thumbnail or status changed
+    Removal = 1024,     // a request to remove is waiting for confirmation
+    Preferences = 2048,
+    Update = 4096,      // a newer version was found
+}
+
+public enum RemovalKind { One, All }
+public readonly record struct RemovalRequest(RemovalKind Kind, Guid Id);
+
+/// The app's state and everything it does, shared by the Windows and Linux screens. Mirrors AppModel in
+/// macOS/Sources/Model.swift. All members are used on the UI thread; heavy work runs on one background thread
+/// and comes back through `post`.
+public sealed class AppModel
+{
+    public IImageCodec Codec { get; }
+    readonly Action<Action> post;                          // run on the UI thread
+    public event Action<Change>? Changed;
+
+    public List<PhotoItem> Items { get; } = new();
+    Guid? selection;
+    ViewMode viewMode = ViewMode.Cleaned;
+    public PixelBuffer? Preview { get; private set; }
+    public ViewMode PreviewMode { get; private set; } = ViewMode.Cleaned;     // what the current preview was made for
+    public bool IsLoading { get; private set; }
+    public string Message { get; private set; } = "";
+    public bool Exporting { get; private set; }
+    public bool EditingCorners { get; private set; }
+    public float[] EditQuad { get; private set; } = Array.Empty<float>();
+    public string? LastExportFolder { get; private set; }
+    public bool[] AutoMargins { get; private set; } = { true, true, true, true };   // left, right, top, bottom: the app's own choice
+    public RemovalRequest? PendingRemoval { get; private set; }
+    public Preferences Prefs { get; }
+    public string? CustomFolder { get; set; }
+
+    readonly BlockingCollection<Action> work = new();
+    readonly BlockingCollection<Action> thumbs = new();
+    PageSession? session;
+    Guid? sessionItem;
+    int loadTicket, renderTicket;
+    readonly Dictionary<Guid, CancellationTokenSource> pendingSaves = new();
+    readonly ProjectStore store;
+
+    public AppModel(IImageCodec codec, Action<Action> post, ProjectStore? store = null)
+    {
+        Codec = codec;
+        this.post = post;
+        this.store = store ?? ProjectStore.Shared;
+        Prefs = Preferences.Load();
+        StartThread(work, "Clean Page work");
+        StartThread(thumbs, "Clean Page thumbnails");
+        LoadSavedProjects();
+    }
+
+    static void StartThread(BlockingCollection<Action> q, string name)
+    {
+        var t = new Thread(() => { foreach (var job in q.GetConsumingEnumerable()) { try { job(); } catch (Exception e) { Console.Error.WriteLine(e); } } })
+        { IsBackground = true, Name = name };
+        t.Start();
+    }
+
+    void Notify(Change c) => Changed?.Invoke(c);
+
+    public PhotoItem? SelectedItem => Items.FirstOrDefault(i => i.Id == selection);
+    public PageSession? Session => session != null && sessionItem == selection && !IsLoading ? session : null;
+
+    public Guid? Selection
+    {
+        get => selection;
+        set { if (selection != value) { selection = value; Notify(Change.Selection); LoadSession(); } }
+    }
+
+    public ViewMode ViewMode
+    {
+        get => viewMode;
+        set { if (viewMode != value) { viewMode = value; ZoomToFit(); RefreshPreview(); Notify(Change.Preview); } }
+    }
+
+    /// Called when the app quits.
+    public void Shutdown()
+    {
+        foreach (var item in Items.ToList())
+            if (pendingSaves.Remove(item.Id, out var cts)) { cts.Cancel(); store.Save(item.Record); }
+        store.Flush();
+    }
+
+    // MARK: saving preferences
+
+    public void SavePrefs() { Prefs.Save(); Notify(Change.Preferences); }
+
+    // MARK: print size
+
+    public PrintInfo? SelectedPrintInfo =>
+        Session is { } s && SelectedItem is { } item ? Engine.GetPrintInfo(s, item.Settings, item.Settings.PrintSpec) : null;
+
+    /// For example "This photo: 8 × 10 in at 342 dpi, great for printing."
+    public string PrintSummary
+    {
+        get
+        {
+            if (SelectedItem is not { } item) return "";
+            if (!item.Settings.PrintSpec.IsValid) return "Enter a width and height between 0.5 and 100 inches.";
+            if (SelectedPrintInfo is not { } info) return "Working out the resolution…";
+            var text = $"This photo: {PrintSpec.Label(info.Width, info.Height, "×")} at {Math.Round(info.NativeDPI):0} dpi, {info.Quality}.";
+            if (info.NativeDPI > PrintSpec.MaxDPI) text += $" Saved at {PrintSpec.MaxDPI:0} dpi.";
+            return text;
+        }
+    }
+
+    /// Short version for the preview bar, for example "8 × 10 in · 342 dpi".
+    public string PrintShortLabel => SelectedPrintInfo is { } info ? $"{PrintSpec.Label(info.Width, info.Height, "×")} · {Math.Round(info.NativeDPI):0} dpi" : "";
+
+    // MARK: adding and removing photos
+
+    void LoadSavedProjects()
+    {
+        foreach (var r in store.LoadAll())
+        {
+            var item = new PhotoItem(r);
+            Watch(item);
+            Items.Add(item);
+            LoadThumbnail(item);
+        }
+        if (Items.Count > 0) Selection = Items[0].Id;
+    }
+
+    /// Save a photo's project shortly after it changes (several quick changes are saved once).
+    void Watch(PhotoItem item)
+    {
+        item.OnChange = it =>
+        {
+            if (pendingSaves.Remove(it.Id, out var old)) old.Cancel();
+            var cts = new CancellationTokenSource();
+            pendingSaves[it.Id] = cts;
+            Task.Delay(500, cts.Token).ContinueWith(t =>
+            {
+                if (t.IsCanceled) return;
+                post(() =>
+                {
+                    if (cts.IsCancellationRequested) return;
+                    pendingSaves.Remove(it.Id);
+                    store.Save(it.Record);
+                });
+            }, TaskScheduler.Default);
+        };
+    }
+
+    void LoadThumbnail(PhotoItem item)
+    {
+        if (item.Missing) return;
+        string path = item.Path;
+        thumbs.Add(() =>
+        {
+            var t = Codec.Thumbnail(path, 160);
+            post(() => { item.Thumbnail = t; Notify(Change.Rows); });
+        });
+    }
+
+    /// Whether the file looks like a photo this system can open.
+    public bool IsImage(string path) => Codec.Extensions.Contains(System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant());
+
+    public void Add(IEnumerable<string> paths)
+    {
+        var files = new List<string>();
+        foreach (var p in paths)
+        {
+            try
+            {
+                if (Directory.Exists(p))
+                    files.AddRange(Directory.EnumerateFiles(p).Where(f => !System.IO.Path.GetFileName(f).StartsWith('.')));
+                else if (File.Exists(p)) files.Add(p);
+            }
+            catch { }
+        }
+        var existing = new HashSet<string>(Items.Select(i => System.IO.Path.GetFullPath(i.Path)), PathComparer);
+        var seen = new HashSet<string>(PathComparer);
+        var fresh = files.Select(System.IO.Path.GetFullPath)
+            .Where(f => IsImage(f) && !existing.Contains(f) && seen.Add(f))
+            .OrderBy(f => System.IO.Path.GetFileName(f), NaturalComparer.Instance)
+            .ToList();
+        if (fresh.Count == 0) return;
+        var now = DateTime.UtcNow;
+        var newItems = fresh.Select((f, i) => new PhotoItem(f, now.AddMilliseconds(i))).ToList();
+        Items.AddRange(newItems);
+        foreach (var item in newItems)
+        {
+            Watch(item);
+            store.Save(item.Record);
+            LoadThumbnail(item);
+        }
+        Notify(Change.Items);
+        if (selection == null) Selection = newItems[0].Id;
+    }
+
+    static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    // Removing asks first (the Delete key, the remove button on a row, the menu and Remove All all go through these).
+    public void RequestRemove(Guid id) { PendingRemoval = new RemovalRequest(RemovalKind.One, id); Notify(Change.Removal); }
+    public void RequestRemoveSelected() { if (selection is Guid id) RequestRemove(id); }
+    public void RequestRemoveAll() { if (Items.Count > 0) { PendingRemoval = new RemovalRequest(RemovalKind.All, Guid.Empty); Notify(Change.Removal); } }
+
+    public void ConfirmRemoval(RemovalRequest? request)
+    {
+        PendingRemoval = null;
+        if (request is not { } r) return;
+        if (r.Kind == RemovalKind.One) Remove(r.Id); else RemoveAll();
+    }
+
+    public void CancelRemoval() => PendingRemoval = null;
+
+    /// The title and explanation shown before removing.
+    public string RemovalTitle => PendingRemoval switch
+    {
+        { Kind: RemovalKind.One } r => "Remove “" + (Items.FirstOrDefault(i => i.Id == r.Id)?.Name ?? "this photo") + "”?",
+        { Kind: RemovalKind.All } => Items.Count == 1 ? "Remove 1 photo?" : $"Remove all {Items.Count} photos?",
+        _ => "",
+    };
+
+    public string RemovalMessage => PendingRemoval is { Kind: RemovalKind.All }
+        ? "Their corners and settings will be forgotten. The photo files themselves are not deleted, and nothing you have already saved is affected."
+        : "Its corners and settings will be forgotten. The photo file itself is not deleted, and nothing you have already saved is affected.";
+
+    /// Take a photo off the list and forget its saved project. The photo file itself is not touched.
+    void Remove(Guid id)
+    {
+        int index = Items.FindIndex(i => i.Id == id);
+        if (index < 0) return;
+        if (pendingSaves.Remove(id, out var cts)) cts.Cancel();
+        Items[index].OnChange = null;
+        Items.RemoveAt(index);
+        store.Delete(id);
+        Notify(Change.Items);
+        if (selection == id) Selection = Items.Count == 0 ? null : Items[Math.Min(index, Items.Count - 1)].Id;
+    }
+
+    void RemoveAll()
+    {
+        foreach (var item in Items)
+        {
+            if (pendingSaves.Remove(item.Id, out var cts)) cts.Cancel();
+            item.OnChange = null;
+            store.Delete(item.Id);
+        }
+        Items.Clear();
+        Notify(Change.Items);
+        Selection = null;
+    }
+
+    // MARK: the selected photo
+
+    void LoadSession()
+    {
+        EditingCorners = false;
+        ZoomToFit();
+        var item = SelectedItem;
+        int ticket = ++loadTicket;
+        if (item == null)
+        {
+            session?.Dispose(); session = null; sessionItem = null; Preview = null; IsLoading = false;
+            Notify(Change.Preview | Change.Loading | Change.Corners);
+            return;
+        }
+        IsLoading = true;
+        Notify(Change.Loading | Change.Corners);
+        string path = item.Path;
+        var quad = item.Quad;
+        var id = item.Id;
+        int rotation = item.Rotation;
+        work.Add(() =>
+        {
+            if (ticket != Volatile.Read(ref loadTicket)) return;
+            PageSession? s = null;
+            try { s = PageSession.Open(Codec, path, quad, rotation); } catch (Exception e) { Console.Error.WriteLine(e); }
+            post(() =>
+            {
+                if (ticket != loadTicket) { s?.Dispose(); return; }
+                IsLoading = false;
+                var old = session;
+                session = s;
+                sessionItem = id;
+                if (old != null && old != s) work.Add(old.Dispose);       // after any render still using it
+                if (s != null)
+                {
+                    var a = s.Analysis;
+                    AutoMargins = new[] { a.BleedL == 0, a.BleedR == 0, a.BleedT == 0, a.BleedB == 0 };
+                    if (!Exporting) Message = "";
+                    RefreshPreview();
+                }
+                else
+                {
+                    Preview = null;
+                    Message = File.Exists(path)
+                        ? "This photo couldn't be opened."
+                        : "The original photo can't be found. It may have been moved or deleted. You can remove it from the list.";
+                }
+                Notify(Change.Loading | Change.Preview | Change.Message | Change.Item);
+            });
+        });
+    }
+
+    public void RefreshPreview()
+    {
+        if (session is not { } s || SelectedItem is not { } item || sessionItem != item.Id) return;
+        int ticket = ++renderTicket;
+        if (viewMode == ViewMode.Original)
+        {
+            Preview = ZoomedIn ? s.Photo : s.Original;
+            PreviewMode = ViewMode.Original;
+            Notify(Change.Preview);
+            return;
+        }
+        bool full = ZoomedIn && viewMode != ViewMode.Instagram;       // zoomed in: show every detail
+        var settings = item.Settings;
+        var mode = viewMode;
+        var kind = mode switch { ViewMode.Instagram => OutputKind.Instagram, ViewMode.Print when settings.PrintSpec.IsValid => OutputKind.Print, _ => OutputKind.Main };
+        work.Add(() =>
+        {
+            if (ticket != Volatile.Read(ref renderTicket)) return;
+            var buffer = Engine.Render(s, settings, full, kind, settings.PrintSpec);
+            if (buffer != null)
+            {
+                if (mode == ViewMode.Transparent) buffer.WhiteToAlpha();     // the same step the saved transparent PNG goes through
+                else buffer.Opaque();
+            }
+            post(() =>
+            {
+                if (ticket != renderTicket) return;
+                Preview = buffer;
+                PreviewMode = mode;
+                Notify(Change.Preview);
+            });
+        });
+    }
+
+    /// Change the selected photo's settings (and show the result).
+    public void UpdateSettings(Func<PhotoSettings, PhotoSettings> change)
+    {
+        if (SelectedItem is not { } item) return;
+        var next = change(item.Settings);
+        if (next.Equals(item.Settings)) return;
+        item.Settings = next;
+        Notify(Change.Item);
+        RefreshPreview();
+    }
+
+    public void ResetSettings() => UpdateSettings(_ => new PhotoSettings());
+
+    public void ApplyToAll()
+    {
+        if (SelectedItem is not { } current) return;
+        // which sides get a margin depends on each photo, so those choices are not copied
+        var shared = current.Settings;
+        foreach (var item in Items.Where(i => i.Id != current.Id))
+            item.Settings = shared with { MarginL = item.Settings.MarginL, MarginR = item.Settings.MarginR, MarginT = item.Settings.MarginT, MarginB = item.Settings.MarginB };
+        Message = Items.Count == 2 ? "Settings copied to the other photo." : $"Settings copied to the other {Items.Count - 1} photos.";
+        Notify(Change.Message);
+    }
+
+    public void Rename(string name)
+    {
+        if (SelectedItem is not { } item) return;
+        item.Name = name;
+        Notify(Change.Rows);
+    }
+
+    // MARK: renaming the original file
+
+    /// Rename the original photo on disk to match the name typed in the app. An "[ORIGINAL] " prefix is kept.
+    /// Never overwrites another file.
+    public bool RenameOriginal(PhotoItem item)
+    {
+        string old = item.Path;
+        string oldBase = System.IO.Path.GetFileNameWithoutExtension(old);
+        const string prefix = "[ORIGINAL] ";
+        string newBase = (oldBase.StartsWith(prefix, StringComparison.Ordinal) ? prefix : "") + Names.SafeName(item.Name, old);
+        if (newBase == oldBase) return true;
+        string fileName = newBase + System.IO.Path.GetExtension(old);
+        string target = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(old) ?? ".", fileName);
+        bool sameFile = string.Equals(target, old, StringComparison.OrdinalIgnoreCase);      // a change of capitals only
+        if (!sameFile && File.Exists(target))
+        {
+            Message = "The original wasn't renamed: “" + fileName + "” already exists.";
+            Notify(Change.Message);
+            return false;
+        }
+        try { File.Move(old, target); }
+        catch (Exception e)
+        {
+            Message = "The original couldn't be renamed: " + e.Message;
+            Notify(Change.Message);
+            return false;
+        }
+        item.Path = target;
+        Message = "Original renamed to “" + fileName + "”.";
+        Notify(Change.Message | Change.Rows);
+        if (item.Id == selection && IsLoading) LoadSession();      // a load in flight was reading the old path
+        return true;
+    }
+
+    // MARK: rotation
+
+    /// Turn the selected photo a quarter turn clockwise.
+    public void RotateSelected()
+    {
+        if (SelectedItem is not { } item || EditingCorners) return;
+        if (item.Quad is { Length: 8 } q && Session is { } s)
+        {
+            // carry hand-placed corners along with the photo: (x, y) -> (height - y, x)
+            float h = s.PhotoHeight;
+            var turned = new float[8];
+            for (int i = 0; i < 4; i++) { turned[2 * i] = h - q[2 * i + 1]; turned[2 * i + 1] = q[2 * i]; }
+            item.Quad = new[] { turned[6], turned[7], turned[0], turned[1], turned[2], turned[3], turned[4], turned[5] };
+        }
+        else item.Quad = null;
+        item.Rotation = (item.Rotation + 1) % 4;
+        Notify(Change.Rows);
+        LoadSession();
+    }
+
+    // MARK: page corners
+
+    public void BeginEditingCorners()
+    {
+        if (Session is not { } s) return;
+        ZoomToFit();
+        EditQuad = (float[])s.Quad.Clone();
+        EditingCorners = true;
+        Notify(Change.Corners);
+    }
+
+    public void MoveCorner(int index, float x, float y)
+    {
+        if (!EditingCorners || session == null || index < 0 || index > 3) return;
+        EditQuad[2 * index] = Math.Clamp(x, 0, session.PhotoWidth);
+        EditQuad[2 * index + 1] = Math.Clamp(y, 0, session.PhotoHeight);
+        Notify(Change.Corners);
+    }
+
+    public void CommitCorners()
+    {
+        if (SelectedItem is not { } item || EditQuad.Length != 8) { EditingCorners = false; Notify(Change.Corners); return; }
+        item.Quad = (float[])EditQuad.Clone();
+        LoadSession();
+    }
+
+    public void CancelCorners()
+    {
+        ZoomToFit();
+        EditingCorners = false;
+        Notify(Change.Corners);
+    }
+
+    public void FindPageAutomatically()
+    {
+        if (SelectedItem is not { } item) return;
+        item.Quad = null;
+        LoadSession();
+    }
+
+    public void UseWholePhoto()
+    {
+        if (SelectedItem is not { } item || Session is not { } s) return;
+        item.Quad = Engine.WholeFrame(s.PhotoWidth, s.PhotoHeight);
+        LoadSession();
+    }
+
+    // MARK: zoom
+    // Zoom 1 = the whole image fits the view. ZoomCenter is the point of the image (0...1 across and down) shown in
+    // the middle of the view.
+
+    public const double MaxZoom = 8, ZoomInset = 24;
+    public double Zoom { get; private set; } = 1;
+    public (double X, double Y) ZoomCenter { get; private set; } = (0.5, 0.5);
+    public bool ZoomedIn { get; private set; }          // past this point the preview is shown at full resolution
+    public (double W, double H) Viewport = (800, 600);  // set by the screen as it lays out
+    public (double W, double H) Content = (3, 4);       // proportions of what is shown
+
+    public readonly record struct Rect(double X, double Y, double W, double H);
+
+    /// Where the image sits in a view of the given size, for a given zoom and centre point.
+    public static Rect DisplayRect((double W, double H) view, (double W, double H) aspect, double zoom, (double X, double Y) c)
+    {
+        if (aspect.W <= 0 || aspect.H <= 0 || view.W <= 0 || view.H <= 0) return default;
+        double fit = Math.Min(Math.Max(1, view.W - 2 * ZoomInset) / aspect.W, Math.Max(1, view.H - 2 * ZoomInset) / aspect.H);
+        double w = aspect.W * fit * zoom, h = aspect.H * fit * zoom;
+        double x = view.W / 2 - c.X * w, y = view.H / 2 - c.Y * h;
+        x = w <= view.W ? (view.W - w) / 2 : Math.Min(0, Math.Max(view.W - w, x));
+        y = h <= view.H ? (view.H - h) / 2 : Math.Min(0, Math.Max(view.H - h, y));
+        return new Rect(x, y, w, h);
+    }
+
+    public Rect CurrentRect => DisplayRect(Viewport, Content, Zoom, ZoomCenter);
+
+    (double, double) Clamped((double X, double Y) c, double z)
+    {
+        var r = DisplayRect(Viewport, Content, z, (0.5, 0.5));
+        static double Clamp(double v, double d, double s) => d <= s || d <= 0 ? 0.5 : Math.Min(Math.Max(v, s / 2 / d), 1 - s / 2 / d);
+        return (Clamp(c.X, r.W, Viewport.W), Clamp(c.Y, r.H, Viewport.H));
+    }
+
+    /// Change the zoom. With `keep`, that point of the view stays over the same spot of the image.
+    public void SetZoom(double z, (double X, double Y)? keep = null)
+    {
+        double nz = Math.Clamp(z, 1, MaxZoom);
+        var c = ZoomCenter;
+        if (keep is { } p)
+        {
+            var old = CurrentRect;
+            var nr = DisplayRect(Viewport, Content, nz, (0.5, 0.5));
+            if (old.W > 0 && old.H > 0 && nr.W > 0 && nr.H > 0)
+            {
+                double ux = (p.X - old.X) / old.W, uy = (p.Y - old.Y) / old.H;
+                c = (ux + (Viewport.W / 2 - p.X) / nr.W, uy + (Viewport.H / 2 - p.Y) / nr.H);
+            }
+        }
+        Zoom = nz;
+        ZoomCenter = Clamped(c, nz);
+        UpdateZoomedIn();
+        Notify(Change.Zoom);
+    }
+
+    public void SetZoomCenter((double X, double Y) c) { ZoomCenter = Clamped(c, Zoom); Notify(Change.Zoom); }
+
+    /// Move a zoomed-in image by a distance in view pixels.
+    public void Pan(double dx, double dy)
+    {
+        var r = CurrentRect;
+        if (Zoom <= 1.001 || r.W <= 0 || r.H <= 0) return;
+        SetZoomCenter((ZoomCenter.X - dx / r.W, ZoomCenter.Y - dy / r.H));
+    }
+
+    public void ZoomIn() => SetZoom(Zoom * 1.5);
+    public void ZoomOut() => SetZoom(Zoom / 1.5);
+    public void ZoomToFit() { ZoomCenter = (0.5, 0.5); SetZoom(1); }
+
+    /// Double-click: zoom in on that spot, or back out to the whole image.
+    public void ToggleZoom((double X, double Y) point) { if (Zoom < 1.9) SetZoom(3, point); else ZoomToFit(); }
+
+    public string ZoomLabel => Zoom <= 1.001 ? "Fit" : $"{Zoom:0.0}×";
+
+    void UpdateZoomedIn()
+    {
+        bool z = Zoom > 1.25;
+        if (z == ZoomedIn) return;
+        ZoomedIn = z;
+        if (!EditingCorners) RefreshPreview();
+    }
+
+    /// The photo shown in the corner editor: full size when zoomed in, so a corner can be placed exactly.
+    public PixelBuffer? CornerImage => Session is { } s ? (ZoomedIn ? s.Photo : s.Original) : null;
+
+    // MARK: export
+
+    public void Export(bool all)
+    {
+        var targets = all ? Items.ToList() : (SelectedItem is { } sel ? new List<PhotoItem> { sel } : new());
+        if (targets.Count == 0 || Exporting) return;
+        if (Prefs.RenameOriginals) foreach (var item in targets) RenameOriginal(item);
+        Exporting = true;
+        Message = "Saving…";
+        Notify(Change.Exporting | Change.Message);
+        bool wantPrint = Prefs.PrintEnabled, wantPDF = Prefs.PrintPDF, instagram = Prefs.AlsoInstagram, png = Prefs.AlsoPNG;
+        string? folder = CustomFolder;
+        var current = Session;
+        var currentID = sessionItem;
+        var jobs = targets.Select(i => (Item: i, i.Path, i.Quad, i.Settings, i.Rotation, i.Name)).ToList();
+        work.Add(() =>
+        {
+            int done = 0, failed = 0;
+            string? lastFolder = null;
+            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var job in jobs)
+            {
+                // two photos given the same name must not overwrite each other
+                string dirKey = folder ?? System.IO.Path.GetDirectoryName(job.Path) ?? "";
+                string wanted = Names.SafeName(job.Name, job.Path), name = wanted;
+                for (int suffix = 2; !usedNames.Add(dirKey + "/" + name); suffix++) name = wanted + " " + suffix;
+                bool ok = false;
+                PageSession? s = job.Item.Id == currentID ? current : null;
+                bool own = s == null;
+                try
+                {
+                    s ??= PageSession.Open(Codec, job.Path, job.Quad, job.Rotation);
+                    if (s != null && Engine.Export(Codec, s, job.Settings, job.Path, name, folder, instagram, png,
+                                                   wantPrint && job.Settings.PrintSpec.IsValid ? job.Settings.PrintSpec : null, wantPDF) is { } files)
+                    {
+                        ok = true;
+                        lastFolder = System.IO.Path.GetDirectoryName(files[0]);
+                    }
+                }
+                catch (Exception e) { Console.Error.WriteLine(e); }
+                finally { if (own) s?.Dispose(); }
+                if (ok) done++; else failed++;
+                int d = done + failed, total = jobs.Count;
+                bool saved = ok;
+                post(() =>
+                {
+                    job.Item.Status = saved ? PhotoItem.State.Exported : PhotoItem.State.Failed;
+                    Message = $"Saving {d} of {total}…";
+                    Notify(Change.Rows | Change.Message);
+                });
+            }
+            int dd = done, ff = failed;
+            post(() =>
+            {
+                Exporting = false;
+                LastExportFolder = lastFolder;
+                Message = ff == 0 ? (dd == 1 ? "Saved 1 photo." : $"Saved {dd} photos.") : $"Saved {dd}. {ff} couldn't be saved.";
+                Notify(Change.Exporting | Change.Message);
+            });
+        });
+    }
+
+    public string SaveAllTitle => Items.Count == 1 ? "Save Photo" : $"Save All {Items.Count} Photos";
+
+    public string DestinationNote => CustomFolder is { } f
+        ? "Saved in “" + System.IO.Path.GetFileName(f.TrimEnd(System.IO.Path.DirectorySeparatorChar)) + "”."
+        : "Saved in a “Cleaned” folder next to each original.";
+
+    // MARK: updates
+
+    public UpdateInfo? AvailableUpdate { get; private set; }
+
+    /// Looks once for a newer version (the only time Clean Page uses the internet). Quietly does nothing offline.
+    public void CheckForUpdates(string currentVersion, string platform, bool userAsked = false)
+    {
+        Task.Run(async () =>
+        {
+            var info = await Updates.Check(currentVersion, platform);
+            post(() =>
+            {
+                if (info != null && (userAsked || info.Version != Prefs.SkippedVersion))
+                {
+                    AvailableUpdate = info;
+                    Notify(Change.Update);
+                }
+                else if (userAsked)
+                {
+                    Message = info == null ? "Clean Page is up to date." : "";
+                    Notify(Change.Message);
+                }
+            });
+        });
+    }
+
+    public void SkipUpdate()
+    {
+        if (AvailableUpdate is { } u) { Prefs.SkippedVersion = u.Version; Prefs.Save(); }
+        AvailableUpdate = null;
+        Notify(Change.Update);
+    }
+}
+
+/// Sorts "Photo 2" before "Photo 10", like a file browser.
+public sealed class NaturalComparer : IComparer<string>
+{
+    public static readonly NaturalComparer Instance = new();
+    public int Compare(string? a, string? b)
+    {
+        a ??= ""; b ??= "";
+        int i = 0, j = 0;
+        while (i < a.Length && j < b.Length)
+        {
+            if (char.IsDigit(a[i]) && char.IsDigit(b[j]))
+            {
+                int si = i, sj = j;
+                while (i < a.Length && char.IsDigit(a[i])) i++;
+                while (j < b.Length && char.IsDigit(b[j])) j++;
+                var na = a[si..i].TrimStart('0'); var nb = b[sj..j].TrimStart('0');
+                if (na.Length != nb.Length) return na.Length.CompareTo(nb.Length);
+                int c = string.CompareOrdinal(na, nb);
+                if (c != 0) return c;
+            }
+            else
+            {
+                int c = string.Compare(a[i].ToString(), b[j].ToString(), StringComparison.CurrentCultureIgnoreCase);
+                if (c != 0) return c;
+                i++; j++;
+            }
+        }
+        return (a.Length - i).CompareTo(b.Length - j);
+    }
+}
