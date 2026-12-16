@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 16, 2026 (Clean Page 1.1.1 for Mac; Windows and Ubuntu versions added, first released with the next version).
+Last updated: December 16, 2026 (Clean Page 1.2 for Mac, Windows and Ubuntu; iPhone/iPad app and TestFlight added).
 
 ---
 
@@ -18,9 +18,10 @@ Last updated: December 16, 2026 (Clean Page 1.1.1 for Mac; Windows and Ubuntu ve
 | Automatic builds | GitHub Actions: https://github.com/joaquindelcanto/clean-page/actions |
 | Secrets used by the builds | Repository Settings > Secrets and variables > Actions |
 | Apple developer account | https://developer.apple.com/account (individual membership, Team ID `65X6425BY6`) |
+| iPhone/iPad app, testers | App Store Connect: https://appstoreconnect.apple.com (app "Clean Page", bundle ID `app.cleanpage.CleanPage`), TestFlight tab |
 | Technical notes on the app itself | `docs/HANDOFF.md` (how the image processing and interface work, history of decisions) |
 
-Folders: `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and future iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
+Folders: `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `iOS/` (the iPhone/iPad app; `iOS/project.yml` describes its Xcode project), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
 
 ## 2. Building on your own Mac
 
@@ -32,17 +33,21 @@ Needs Xcode (free from the Mac App Store; open it once to accept its license).
 
 These everyday builds are signed "ad hoc" (no Apple certificate) and are for testing. Builds to give to other people come from GitHub (section 4).
 
+The iPhone/iPad app is built by GitHub too (section 3), so Xcode is never needed for it. To open it in Xcode anyway: `brew install xcodegen`, then in Terminal `cd iOS && xcodegen generate`, and open `iOS/CleanPage.xcodeproj` (made from `iOS/project.yml`; it is not kept in git). Plug in the iPhone, pick it at the top of the window and press Run.
+
 The Windows and Ubuntu versions are built only by GitHub (section 3); you don't need a Windows or Linux computer. A developer who wants to build them by hand needs the .NET 10 SDK: on Ubuntu, `desktop/linux/build-deb.sh 1.2 amd64` makes the package in `desktop/out/`; on Windows (with `clang` from the Visual Studio installer or LLVM), `dotnet publish desktop/CleanPage.Windows -c Release -r win-x64 --self-contained`.
 
 ## 3. Automatic builds (GitHub Actions)
 
-Three workflows in `.github/workflows/`:
+Five workflows in `.github/workflows/`:
 
 - **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. It uses no secrets.
 - **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log. It uses no secrets.
 - **`release.yml`** builds, signs, notarizes and publishes a version for all three systems (section 4).
+- **`ios.yml`** builds the iPhone/iPad app for Apple's simulator on every change to its code (or to `Core/` or `Shared/`). Started by hand (Actions > Build iPhone and iPad app > Run workflow, tick "screenshots") it also runs the app in iPhone 13 mini and 12.9-inch iPad Pro simulators and prints pictures of its screens into the log. It signs nothing and uses no secrets.
+- **`ios-release.yml`** builds the iPhone/iPad app, signs it and uploads it to TestFlight (section 4a).
 
-The Mac jobs run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon machines were often fully booked in December 2026. The app is built for both kinds of Mac either way. **GitHub expects to offer Intel machines until about August 2027:** before then, change `macos-15-intel` to `macos-15` (or a newer label) in `build.yml` and `release.yml`. The Windows and Ubuntu jobs run on `windows-latest` and `ubuntu-24.04`. Builds cost nothing because the repository is public.
+The Mac jobs run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon machines were often fully booked in December 2026. The app is built for both kinds of Mac either way. **GitHub expects to offer Intel machines until about August 2027:** before then, change `macos-15-intel` to `macos-15` (or a newer label) in `build.yml` and `release.yml`. The Windows and Ubuntu jobs run on `windows-latest` and `ubuntu-24.04`. The iPhone/iPad jobs run on `macos-26-intel` (Xcode 26 or newer is required for App Store Connect uploads) and download XcodeGen (version in the workflows' `XCODEGEN` line). Builds cost nothing because the repository is public.
 
 ## 4. Publishing a new version
 
@@ -56,11 +61,24 @@ The Mac jobs run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Si
 
 People who still have a "1.0 (1)" copy (the first .dmg, or a local test build from before December 15) have no updater: they need to download the newest version once from the link above. To check which copy you are running, see Clean Page > About Clean Page; local test builds in `macOS/build/` can be opened by Spotlight or the Dock by mistake.
 
-What the Mac part of the release build does, in order: checks the update key; imports the Developer ID certificate into a temporary keychain; builds the app with the version number from the tag; signs the app and its update framework with the Developer ID certificate; signs the disk image; sends it to Apple for notarization and waits; staples Apple's approval to the disk image and checks it the way a Mac would; signs the disk image with the update key; writes `appcast.xml`; uploads both files; deletes the temporary keychain. If any step fails, nothing is published for the Mac, and the run's log says which secret or step to fix (see section 8). Alongside it, a Windows machine builds "Clean Page.exe" (one file with its own copy of .NET), checks that it cleans a photo, and zips it with `desktop/windows/Read Me First.txt`; an Ubuntu machine builds the .deb with `desktop/linux/build-deb.sh`, installs it and checks it cleans a photo. The Windows and Ubuntu downloads are not signed (section 6.4).
+What the Mac part of the release build does, in order: checks the update key; imports the Developer ID certificate into a temporary keychain; builds the app with the version number from the tag; signs the app and its update framework with the Developer ID certificate; signs the disk image; sends it to Apple for notarization and waits; staples Apple's approval to the disk image and checks it the way a Mac would; signs the disk image with the update key; writes `appcast.xml`; uploads both files; deletes the temporary keychain. If any step fails, nothing is published for the Mac, and the run's log says which secret or step to fix (see section 8). Alongside it, a Windows machine builds "Clean Page.exe" (one file with its own copy of .NET), checks that it cleans a photo, and zips it with `desktop/windows/Read Me First.txt`; an Ubuntu machine builds the .deb with `desktop/linux/build-deb.sh`, installs it and checks it cleans a photo. The Windows and Ubuntu downloads are not signed (section 6.5).
 
 To rebuild an existing version (for example after fixing a secret): Actions > Release > Run workflow, and enter the tag (e.g. `v1.2`).
 
 Version numbers: the name (1.2) comes from the tag; the build number, which the updater compares, is the number of commits, so it always goes up.
+
+## 4a. Sending the iPhone/iPad app to TestFlight
+
+Publishing a release (section 4) also builds the iPhone/iPad app with the same version number and uploads it to TestFlight. To send a test build without a release: Actions > "TestFlight: iPhone and iPad app" > Run workflow, enter the version (e.g. `1.2`).
+
+1. The upload takes about 10 to 20 minutes; Apple then processes the build for another 10 to 30 minutes. It appears under the app's TestFlight tab in App Store Connect.
+2. **You (internal testing):** in TestFlight > Internal Testing, make a group (e.g. "Me"), add yourself and turn on automatic distribution. Each new build then arrives in the TestFlight app on your iPhone without review.
+3. **Friends (external testing):** in TestFlight > External Testing, make a group, add their emails or turn on a public link. The first build for external testers goes through Apple's quick Beta App Review (usually under a day); it needs a short "What to Test" text, a feedback email, and a privacy policy link if Apple asks for one.
+4. **Builds expire after 90 days** in TestFlight. Testers need a newer build before then (Run workflow again).
+
+How the upload signs the app: the workflow uses the App Store Connect API key (6.4). With Admin access, Xcode asks Apple for a cloud-managed distribution certificate and makes the App Store provisioning profile on the fly, so no certificate or profile is stored on GitHub or in the repository. Build numbers are the number of commits plus the workflow's run number (for example `152.3`), so they always go up.
+
+If the upload fails, the first red step says why: "Check the secrets" (a secret is missing: run the setup script), "Sign and upload to TestFlight" (the log shows Apple's reason: most often an agreement to accept in App Store Connect, a key without Admin access, a revoked key, or a version number lower than one already uploaded).
 
 ## 5. How in-app updates work
 
@@ -108,11 +126,22 @@ None of these values are in the repository. GitHub secrets can be replaced but n
 | `APPLE_APP_PASSWORD` | An app-specific password, labelled "Clean Page on GitHub" | https://account.apple.com > Sign-In and Security > App-Specific Passwords. Can be revoked there at any time. **Changing your Apple ID password revokes it**: make a new one and replace the secret. |
 | `APPLE_TEAM_ID` | `65X6425BY6` | Not secret (it is inside every signed app); kept with the others for convenience. |
 
-### 6.4 Windows and Ubuntu
+### 6.4 App Store Connect API key (TestFlight uploads)
+
+| | |
+|---|---|
+| What it does | Lets GitHub sign the iPhone/iPad app for the App Store and upload builds to TestFlight. |
+| Created | With `iOS/Set Up TestFlight.command`: App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys, named "GitHub Clean Page", access Admin. |
+| Stored | GitHub secrets `ASC_KEY_ID` (the key's ID, also in its file name AuthKey_<ID>.p8), `ASC_ISSUER_ID` (shown above the list of keys) and `ASC_KEY_P8` (the .p8 file, base64 encoded). A copy of the .p8 file in your password manager. Apple lets you download it only once. |
+| Expires | Never, until revoked. |
+| If lost | Make a new key the same way, run the setup script again, and revoke the old key. Nothing else changes. |
+| If leaked | Revoke it at once on the same page (anyone holding it could act on your App Store Connect account), then make a new one. |
+
+### 6.5 Windows and Ubuntu
 
 No credentials. The Windows .exe is not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time (More info > Run anyway); `Read Me First.txt` explains this. Ways to remove the warning later: publish in the Microsoft Store (one-time developer registration fee; the Store signs the app), or buy a code-signing service such as Microsoft's Trusted Signing (monthly fee). Either would add a credential to this section. The Ubuntu .deb is not signed either, which is normal for a package downloaded from a website.
 
-### 6.5 Accounts
+### 6.6 Accounts
 
 - **GitHub account** (joaquindelcanto): whoever controls it can publish updates to everyone. Keep two-factor sign-in on. The Claude GitHub App has access to this repository only; remove it under GitHub Settings > Applications if no longer wanted.
 - **Apple ID / Apple Developer Program**: keep two-factor sign-in on.
@@ -120,24 +149,28 @@ No credentials. The Windows .exe is not code-signed, so Windows SmartScreen show
 To add or replace secrets: repository Settings > Secrets and variables > Actions. Use the setup scripts, which move each value from the Mac to GitHub without showing it or saving it in the project:
 - `macOS/Set Up Updates.command`: the update key.
 - `macOS/Set Up Apple Signing.command`: the five Apple signing secrets.
+- `iOS/Set Up TestFlight.command`: the app's identifier, the app in App Store Connect, and the three TestFlight secrets.
 
 ## 7. Backups (do this once)
 
 1. **Update key:** run `macOS/build/Sparkle-2.11.0/bin/generate_keys -x ~/Desktop/sparkle-key.txt` in Terminal, store the file's contents somewhere safe and private (for example a secure note in the Passwords app, or a password manager), then delete the file.
 2. **Developer ID certificate:** export it from Keychain Access (My Certificates > select it > File > Export Items… > .p12, with a strong password) and keep the file and its password together in the same safe place. If it is lost, a new certificate can be made instead (6.2), so this is a convenience.
-3. Time Machine also backs up the login Keychain.
+3. **App Store Connect API key:** the AuthKey_….p8 file in your password manager (the setup script asks for this). If it is lost, make a new key instead (6.4).
+4. Time Machine also backs up the login Keychain.
 
 ## 8. Things that need attention over time
 
 | When | What | What happens if ignored |
 |---|---|---|
-| Every year | Renew the Apple Developer Program membership. | Releases fail at the signing or notarization step. Copies already installed keep working. |
-| When Apple asks | Accept new agreements at https://developer.apple.com/account (and App Store Connect). | Certificate creation and notarization fail until accepted. |
+| Every year | Renew the Apple Developer Program membership. | Releases fail at the signing or notarization step, and TestFlight stops. Mac copies already installed keep working. |
+| When Apple asks | Accept new agreements at https://developer.apple.com/account (and App Store Connect). | Certificate creation, notarization and TestFlight uploads fail until accepted. |
 | Before the certificate expires | Replace the Developer ID certificate (6.2). | Releases fail at signing. |
 | Before about August 2027 | Move both workflows off `macos-15-intel` (section 3). | Builds stop starting. |
 | Now and then | Update Sparkle (section 5) and the actions used in the workflows (`actions/checkout`, `actions/upload-artifact`). | Eventually, GitHub warnings or failing builds. |
 | After changing your Apple ID password | New app-specific password (6.3). | Notarization fails. |
 | Before November 2028 | Move the Windows and Ubuntu apps to the next long-term .NET (change `net10.0` in the three `desktop/*/*.csproj` files and `10.0.x` in `desktop.yml` and `release.yml`). .NET 10 gets security fixes until November 2028. | Builds keep working, but without security fixes. |
+| At least every 90 days while friends are testing | Send a new TestFlight build (section 4a). | Testers can no longer open the app. |
+| Each spring (Apple usually announces it in the autumn before) | Apple raises the Xcode version needed for App Store Connect uploads. If TestFlight uploads fail with an SDK message, make sure `ios-release.yml` runs on a GitHub machine with the newest Xcode (change `macos-26-intel` to the newer label). | TestFlight uploads fail. |
 | When GitHub announces it is retiring its Ubuntu 24.04 machines (likely 2027 or 2028) | Change `ubuntu-24.04` in `desktop.yml` and `release.yml` to a newer Ubuntu. | Builds stop starting. |
 
 When a release fails, the first red step in the run says what is wrong:
@@ -150,4 +183,4 @@ When a release fails, the first red step in the run says what is wrong:
 
 - `docs/HANDOFF.md`: detailed technical notes on the app (image processing, interface, file formats, decisions and their reasons), kept up to date with every change.
 - `macOS/Read Me First.txt`, `desktop/windows/Read Me First.txt`, `desktop/linux/README.txt`: the instructions for users on each system.
-- The claude.ai project "Artwork Photo Cleanup" keeps copies of the handoff notes and the plan for the iPhone/iPad version.
+- The claude.ai project "Artwork Photo Cleanup" keeps copies of the handoff notes and the plan for the iPhone/iPad version. The approved iPhone/iPad screen mockups are the Design canvas "Clean Page for iPhone and iPad" (https://claude.ai/artifact/LkFJaXHqjNEieD99Fcg8UL).
