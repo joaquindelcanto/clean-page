@@ -722,3 +722,129 @@ void cp_white_to_alpha(uint8_t *rgba, int32_t w, int32_t h, int32_t stride) {
         }
     }
 }
+
+/* ---------- straightening, rotation and page choice (used by the Windows, Linux and Android apps;
+   the Mac app does the same steps with Core Image and Apple's Vision) ---------- */
+
+static inline float qdist(const float *q, int a, int b) {
+    float dx = q[2 * a] - q[2 * b], dy = q[2 * a + 1] - q[2 * b + 1];
+    return sqrtf(dx * dx + dy * dy);
+}
+
+void cp_straighten_size(const float *quad, float inset, int32_t *outW, int32_t *outH) {
+    float pw = fmaxf(qdist(quad, 0, 1), qdist(quad, 3, 2));        /* longer of top / bottom */
+    float ph = fmaxf(qdist(quad, 0, 3), qdist(quad, 1, 2));        /* longer of left / right */
+    int w = (int)lroundf(pw), h = (int)lroundf(ph);
+    int i = (int)lroundf(inset * (float)imax(w, h));
+    *outW = imax(1, w - 2 * i);
+    *outH = imax(1, h - 2 * i);
+}
+
+/* Homography taking the unit square (0,0),(1,0),(1,1),(0,1) to the quad (TL,TR,BR,BL). Heckbert's closed form. */
+static void square_to_quad(const float *q, double *m) {
+    double x0 = q[0], y0 = q[1], x1 = q[2], y1 = q[3], x2 = q[4], y2 = q[5], x3 = q[6], y3 = q[7];
+    double sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+    double dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2;
+    double g = 0, hh = 0;
+    double den = dx1 * dy2 - dx2 * dy1;
+    if (fabs(den) > 1e-12 && (fabs(sx) > 1e-9 || fabs(sy) > 1e-9)) {
+        g = (sx * dy2 - dx2 * sy) / den;
+        hh = (dx1 * sy - sx * dy1) / den;
+    }
+    m[0] = x1 - x0 + g * x1; m[1] = x3 - x0 + hh * x3; m[2] = x0;
+    m[3] = y1 - y0 + g * y1; m[4] = y3 - y0 + hh * y3; m[5] = y0;
+    m[6] = g;                m[7] = hh;                m[8] = 1;
+}
+
+void cp_straighten(const uint8_t *src, int32_t w, int32_t h, int32_t stride, const float *quad, float inset,
+                   uint8_t *dst, int32_t dw, int32_t dh, int32_t dstride) {
+    int32_t fw, fh;
+    cp_straighten_size(quad, 0, &fw, &fh);                          /* the whole page before the inset */
+    int i = (int)lroundf(inset * (float)imax(fw, fh));
+    double m[9]; square_to_quad(quad, m);
+    for (int y = 0; y < dh; y++) {
+        double v = ((double)(y + i) + 0.5) / fh;
+        uint8_t *o = dst + (size_t)y * dstride;
+        for (int x = 0; x < dw; x++) {
+            double u = ((double)(x + i) + 0.5) / fw;
+            double den = m[6] * u + m[7] * v + m[8];
+            double sxp = (m[0] * u + m[1] * v + m[2]) / den - 0.5;
+            double syp = (m[3] * u + m[4] * v + m[5]) / den - 0.5;
+            if (sxp < 0) sxp = 0;
+            if (syp < 0) syp = 0;
+            if (sxp > w - 1) sxp = w - 1;
+            if (syp > h - 1) syp = h - 1;
+            int x0 = (int)sxp, y0 = (int)syp, x1 = imin(x0 + 1, w - 1), y1 = imin(y0 + 1, h - 1);
+            float fx = (float)(sxp - x0), fy = (float)(syp - y0);
+            const uint8_t *a = src + (size_t)y0 * stride + x0 * 4, *b = src + (size_t)y0 * stride + x1 * 4;
+            const uint8_t *c = src + (size_t)y1 * stride + x0 * 4, *d = src + (size_t)y1 * stride + x1 * 4;
+            for (int k = 0; k < 4; k++) {
+                float top = a[k] + (b[k] - a[k]) * fx, bot = c[k] + (d[k] - c[k]) * fx;
+                o[x * 4 + k] = (uint8_t)(top + (bot - top) * fy + 0.5f);
+            }
+        }
+    }
+}
+
+void cp_rotate90(const uint8_t *src, int32_t w, int32_t h, int32_t stride, int32_t turns, uint8_t *dst, int32_t dstride) {
+    turns = ((turns % 4) + 4) % 4;
+    for (int y = 0; y < h; y++) {
+        const uint32_t *s = (const uint32_t *)(src + (size_t)y * stride);
+        for (int x = 0; x < w; x++) {
+            int dx, dy;
+            switch (turns) {
+                case 1: dx = h - 1 - y; dy = x; break;              /* clockwise */
+                case 2: dx = w - 1 - x; dy = h - 1 - y; break;
+                case 3: dx = y; dy = w - 1 - x; break;
+                default: dx = x; dy = y; break;
+            }
+            *(uint32_t *)(dst + (size_t)dy * dstride + dx * 4) = s[x];
+        }
+    }
+}
+
+static int lum_at(const uint8_t *rgba, int w, int h, int stride, float x, float y, float *out) {
+    int xi = (int)x, yi = (int)y;
+    if (x < 0 || y < 0 || xi >= w || yi >= h) return 0;
+    const uint8_t *p = rgba + (size_t)yi * stride + xi * 4;
+    *out = (p[0] + p[1] + p[2]) / 3.0f;
+    return 1;
+}
+
+float cp_edge_score(const float *q, const uint8_t *rgba, int32_t w, int32_t h, int32_t stride) {
+    float cx = (q[0] + q[2] + q[4] + q[6]) / 4, cy = (q[1] + q[3] + q[5] + q[7]) / 4;
+    float d = 0.02f * (float)imax(w, h);
+    double good = 0, total = 0;
+    for (int i = 0; i < 4; i++) {
+        float p0x = q[2 * i], p0y = q[2 * i + 1], p1x = q[2 * ((i + 1) % 4)], p1y = q[2 * ((i + 1) % 4) + 1];
+        float nx = -(p1y - p0y), ny = p1x - p0x;
+        float len = fmaxf(1e-6f, sqrtf(nx * nx + ny * ny));
+        nx /= len; ny /= len;
+        for (int k = 1; k < 20; k++) {
+            float t = k / 20.0f, px = p0x + (p1x - p0x) * t, py = p0y + (p1y - p0y) * t;
+            float ax = nx, ay = ny;
+            if ((cx - px) * ax + (cy - py) * ay < 0) { ax = -ax; ay = -ay; }     /* point the normal inward */
+            total += 1;
+            float in, out;
+            if (!lum_at(rgba, w, h, stride, px + ax * d, py + ay * d, &in)) continue;
+            if (lum_at(rgba, w, h, stride, px - ax * d, py - ay * d, &out)) { if (in - out > 12) good += 1; }
+            else good += 0.6;                                                   /* edge runs along the frame */
+        }
+    }
+    return total > 0 ? (float)(good / total) : 0;
+}
+
+int32_t cp_find_page(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, float *quad) {
+    float full[8] = {0, 0, (float)w, 0, (float)w, (float)h, 0, (float)h};
+    float q[8];
+    int32_t code = cp_detect_page(rgba, w, h, stride, q);
+    if (code == 1 && cp_edge_score(q, rgba, w, h, stride) > 0.3f) {
+        for (int i = 0; i < 4; i++) {
+            quad[2 * i] = clampf(q[2 * i], 0, (float)w);
+            quad[2 * i + 1] = clampf(q[2 * i + 1], 0, (float)h);
+        }
+        return 1;
+    }
+    memcpy(quad, full, sizeof full);
+    return code == 0 ? 0 : 2;
+}

@@ -50,4 +50,25 @@ void cp_resize(const uint8_t *src, int32_t sw, int32_t sh, int32_t sstride, uint
 
 // Turn white paper transparent in place (result is non-premultiplied RGBA).
 void cp_white_to_alpha(uint8_t *rgba, int32_t w, int32_t h, int32_t stride);
+
+// ---- Used by the Windows, Linux and Android apps (the Mac app does these with Core Image and Apple's Vision). ----
+
+// Choose the page outline: cp_detect_page plus the same plausibility check the Mac applies to every candidate
+// (the outline must sit on an edge that is brighter inside than outside). Pass a copy about 1280 px on its long
+// side. Returns 1 and the quad (TL,TR,BR,BL) if an outline is used; otherwise 0 or 2 and the whole frame.
+int32_t cp_find_page(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, float *quad);
+
+// The plausibility check on its own: share of border samples clearly brighter inside than outside (0...1).
+float cp_edge_score(const float *quad, const uint8_t *rgba, int32_t w, int32_t h, int32_t stride);
+
+// Size of the straightened page for a quad (longer of each pair of opposite sides), after shaving `inset`
+// (a fraction of the long side) from every edge: 0.003 for found outlines, 0 for corners placed by hand.
+void cp_straighten_size(const float *quad, float inset, int32_t *outW, int32_t *outH);
+
+// Straighten the page (perspective correction, bilinear). dst must be the size cp_straighten_size gives.
+void cp_straighten(const uint8_t *src, int32_t w, int32_t h, int32_t stride, const float *quad, float inset,
+                   uint8_t *dst, int32_t dw, int32_t dh, int32_t dstride);
+
+// Rotate by quarter turns clockwise. dst is h x w for odd turns, w x h otherwise.
+void cp_rotate90(const uint8_t *src, int32_t w, int32_t h, int32_t stride, int32_t turns, uint8_t *dst, int32_t dstride);
 #endif
