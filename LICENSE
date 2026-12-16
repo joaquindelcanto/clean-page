@@ -1,0 +1,38 @@
+Clean Page
+Copyright (c) 2026 Joaquin del Canto. All rights reserved.
+
+This repository, including its source code, the apps built from it, and its icons, images, artwork and
+documentation, is the property of Joaquin del Canto.
+
+The source code is made public for viewing only. No license is granted to copy, modify, merge, publish,
+distribute, sublicense or sell it or any part of it, or to build, publish or distribute apps or other
+software from it, without prior written permission from Joaquin del Canto. The only exception is what
+GitHub's Terms of Service allow other GitHub users to do with a public repository (viewing it and
+forking it on GitHub).
+
+The official Clean Page apps, as published by Joaquin del Canto (on this repository's Releases page, the
+App Store, TestFlight, and later other app stores), may be downloaded and used under the terms of the
+place they were obtained from.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+For permission requests: https://github.com/joaquindelcanto/clean-page/issues
+
+
+Third-party software
+--------------------
+
+The apps include or use the following software by others, which remains under its own license.
+This notice does not change those licenses.
+
+- Sparkle (Mac app updates): MIT License, Copyright (c) 2006-2013 Andy Matuschak and others.
+  https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE
+- .NET runtime (included in the Windows and Ubuntu apps): MIT License, Copyright (c) .NET Foundation
+  and Contributors. https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+- GirCore (Ubuntu app, GTK bindings): MIT License, Copyright (c) the GirCore contributors.
+  https://github.com/gircore/gir.core/blob/main/license.txt
+- GTK 4 and libadwaita (Ubuntu app): GNU LGPL 2.1 or later; used from the system, not included.
+- XcodeGen (used only to build the iPhone/iPad app, not included): MIT License.
