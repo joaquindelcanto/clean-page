@@ -1,0 +1,445 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using static CleanPage.Windows.Ui;
+
+namespace CleanPage.Windows;
+
+/// The main window, in the Windows 11 style: a photo list on the left, the preview in the middle and the
+/// adjustments on the right, with the same layout and wording as the Mac app (macOS/Sources/Views.swift).
+public sealed class MainWindow : Window
+{
+    public AppModel Model { get; }
+    readonly ImageCanvas canvas;
+    readonly Inspector inspector;
+    readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    readonly TextBlock countText = Text("", 12, true);
+    readonly ContentControl body = new();
+    readonly Grid workArea = new();
+    readonly FrameworkElement welcome;
+    readonly Border banner = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(16, 8, 12, 8) };
+    readonly TextBlock bannerText = Text("");
+    readonly TextBlock overlayText = Text("", 14, true);
+    readonly ProgressBar busy = new() { IsIndeterminate = true, Width = 160, Visibility = Visibility.Collapsed };
+    readonly Dictionary<ViewMode, ToggleButton> viewButtons = new();
+    readonly StackPanel viewBar = new() { Orientation = Orientation.Horizontal };
+    readonly TextBlock printLabel = Text("", 13, true);
+    readonly StackPanel cornerBar;
+    readonly Button zoomButton;
+    readonly Button rotateButton;
+    readonly Dictionary<Guid, ListBoxItem> rows = new();
+    bool updatingList;
+
+    public MainWindow()
+    {
+        Model = new AppModel(new WindowsCodec(), a => Dispatcher.BeginInvoke(a));
+        canvas = new ImageCanvas(Model);
+        inspector = new Inspector(this);
+        Title = "Clean Page";
+        Width = 1280; Height = 820;
+        MinWidth = 900; MinHeight = 560;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        try { Icon = new BitmapImage(new Uri("pack://application:,,,/Resources/clean-page.png")); } catch { }
+        AllowDrop = true;
+        Drop += (_, e) =>
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) Model.Add(files);
+        };
+        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+
+        // ---- the photo list ----
+        var addButton = IconBtn(Glyph.Add, "Add photos (Ctrl+O)", ChoosePhotos);
+        var listHeader = new DockPanel { Margin = new Thickness(16, 12, 12, 8) };
+        DockPanel.SetDock(addButton, Dock.Right);
+        listHeader.Children.Add(addButton);
+        listHeader.Children.Add(new TextBlock { Text = "Photos", FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        list.SelectionChanged += (_, _) =>
+        {
+            if (updatingList || list.SelectedItem is not ListBoxItem li || li.Tag is not Guid id) return;
+            Model.Selection = id;
+        };
+        list.KeyDown += (_, e) => { if (e.Key == Key.Delete || e.Key == Key.Back) { Model.RequestRemoveSelected(); e.Handled = true; } };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var removeAll = Btn("Remove All", () => Model.RequestRemoveAll(), tooltip: "Clear the list. Your photo files are not deleted.");
+        var listFooter = new DockPanel { Margin = new Thickness(16, 6, 12, 10) };
+        DockPanel.SetDock(removeAll, Dock.Right);
+        listFooter.Children.Add(removeAll);
+        countText.VerticalAlignment = VerticalAlignment.Center;
+        listFooter.Children.Add(countText);
+        var sidebar = new DockPanel { Width = 270 };
+        DockPanel.SetDock(listHeader, Dock.Top);
+        DockPanel.SetDock(listFooter, Dock.Bottom);
+        sidebar.Children.Add(listHeader);
+        sidebar.Children.Add(listFooter);
+        sidebar.Children.Add(list);
+
+        // ---- the preview ----
+        ToggleButton? previous = null;
+        foreach (var mode in ViewModes.All)
+        {
+            var m = mode;
+            var b = new ToggleButton { Content = mode.Title(), Padding = new Thickness(12, 5, 12, 6), Margin = new Thickness(previous == null ? 0 : 2, 0, 0, 0) };
+            b.Click += (_, _) => { Model.ViewMode = m; UpdateViewButtons(); };
+            viewButtons[mode] = b;
+            viewBar.Children.Add(b);
+            previous = b;
+        }
+        rotateButton = IconBtn(Glyph.Rotate, "Rotate the photo a quarter turn clockwise (Ctrl+R)", () => Model.RotateSelected());
+        var moreButton = IconBtn(Glyph.More, "More", () => { });
+        moreButton.ContextMenu = MainMenu();
+        moreButton.Click += (_, _) => { moreButton.ContextMenu.PlacementTarget = moreButton; moreButton.ContextMenu.Placement = PlacementMode.Bottom; moreButton.ContextMenu.IsOpen = true; };
+        var toolbar = new DockPanel { Margin = new Thickness(12, 10, 12, 10) };
+        var toolsRight = HStack(4, rotateButton, moreButton);
+        DockPanel.SetDock(toolsRight, Dock.Right);
+        toolbar.Children.Add(toolsRight);
+        viewBar.HorizontalAlignment = HorizontalAlignment.Center;
+        toolbar.Children.Add(viewBar);
+
+        var previewArea = new Grid { Background = Res("LayerFillColorDefaultBrush", new SolidColorBrush(Color.FromArgb(20, 0, 0, 0))) };
+        previewArea.Children.Add(canvas);
+        overlayText.HorizontalAlignment = HorizontalAlignment.Center;
+        overlayText.VerticalAlignment = VerticalAlignment.Center;
+        overlayText.MaxWidth = 420;
+        overlayText.TextAlignment = TextAlignment.Center;
+        previewArea.Children.Add(overlayText);
+        busy.HorizontalAlignment = HorizontalAlignment.Center;
+        busy.VerticalAlignment = VerticalAlignment.Center;
+        previewArea.Children.Add(busy);
+
+        zoomButton = Btn("Fit", () => Model.ZoomToFit(), tooltip: "Zoom to fit (Ctrl+0)");
+        zoomButton.MinWidth = 64;
+        var zoomBox = HStack(2, IconBtn(Glyph.ZoomOut, "Zoom out (Ctrl+−)", () => Model.ZoomOut()), zoomButton,
+                                IconBtn(Glyph.ZoomIn, "Zoom in (Ctrl++)", () => Model.ZoomIn()));
+        var cornerText = Text("Drag the four dots to the corners of the page. Zoom in to place them exactly.", 13, true);
+        cornerText.VerticalAlignment = VerticalAlignment.Center;
+        cornerText.MaxWidth = 380;
+        cornerBar = HStack(8, cornerText, Btn("Cancel", () => Model.CancelCorners()), Btn("Done", () => Model.CommitCorners(), accent: true));
+        cornerBar.Visibility = Visibility.Collapsed;
+        var bottomBar = new DockPanel { Margin = new Thickness(16, 8, 12, 8), LastChildFill = true };
+        DockPanel.SetDock(zoomBox, Dock.Right);
+        bottomBar.Children.Add(zoomBox);
+        var leftBottom = new Grid();
+        leftBottom.Children.Add(printLabel);
+        leftBottom.Children.Add(cornerBar);
+        printLabel.VerticalAlignment = VerticalAlignment.Center;
+        bottomBar.Children.Add(leftBottom);
+
+        var previewColumn = new DockPanel();
+        DockPanel.SetDock(toolbar, Dock.Top);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        previewColumn.Children.Add(toolbar);
+        previewColumn.Children.Add(bottomBar);
+        previewColumn.Children.Add(previewArea);
+
+        // ---- the adjustments ----
+        var inspectorScroll = new ScrollViewer { Content = inspector.Root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Width = 380 };
+        // a slider under the pointer shouldn't catch the mouse wheel while the column scrolls
+        inspectorScroll.PreviewMouseWheel += (_, e) =>
+        {
+            inspectorScroll.ScrollToVerticalOffset(inspectorScroll.VerticalOffset - e.Delta);
+            e.Handled = true;
+        };
+
+        workArea.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        workArea.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        workArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        workArea.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        workArea.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Place(workArea, sidebar, 0);
+        Place(workArea, new Border { Width = 1, Background = Divider }, 1);
+        Place(workArea, previewColumn, 2);
+        Place(workArea, new Border { Width = 1, Background = Divider }, 3);
+        Place(workArea, inspectorScroll, 4);
+
+        welcome = new Welcome(this, false).Root;
+
+        // ---- the update notice ----
+        banner.Background = AttentionBackground;
+        var bannerButtons = HStack(8, Btn("Download", () => { if (Model.AvailableUpdate is { } u) Open(u.DownloadPage); }, accent: true),
+                                      Btn("Not Now", () => Model.SkipUpdate()));
+        var bannerDock = new DockPanel();
+        DockPanel.SetDock(bannerButtons, Dock.Right);
+        bannerDock.Children.Add(bannerButtons);
+        bannerText.VerticalAlignment = VerticalAlignment.Center;
+        bannerDock.Children.Add(bannerText);
+        banner.Child = bannerDock;
+
+        var root = new DockPanel();
+        DockPanel.SetDock(banner, Dock.Top);
+        root.Children.Add(banner);
+        root.Children.Add(body);
+        Content = root;
+
+        AddShortcuts();
+        Model.Changed += OnModelChanged;
+        Closing += (_, _) => Model.Shutdown();
+        RebuildList();
+        OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
+        Loaded += (_, _) => Model.CheckForUpdates(Program.Version, "windows");
+    }
+
+    static void Place(Grid g, UIElement e, int column)
+    {
+        Grid.SetColumn(e, column);
+        g.Children.Add(e);
+    }
+
+    ContextMenu MainMenu()
+    {
+        var m = new ContextMenu();
+        MenuItem Item(string header, Action run, string? gesture = null)
+        {
+            var i = new MenuItem { Header = header, InputGestureText = gesture ?? "" };
+            i.Click += (_, _) => run();
+            m.Items.Add(i);
+            return i;
+        }
+        Item("Add Photos…", ChoosePhotos, "Ctrl+O");
+        Item("Rotate", () => Model.RotateSelected(), "Ctrl+R");
+        m.Items.Add(new Separator());
+        Item("Zoom In", () => Model.ZoomIn(), "Ctrl++");
+        Item("Zoom Out", () => Model.ZoomOut(), "Ctrl+−");
+        Item("Zoom to Fit", () => Model.ZoomToFit(), "Ctrl+0");
+        m.Items.Add(new Separator());
+        Item("How to Use Clean Page", ShowGuide, "F1");
+        Item("Check for Updates", () => Model.CheckForUpdates(Program.Version, "windows", userAsked: true));
+        Item("About Clean Page", ShowAbout);
+        return m;
+    }
+
+    void AddShortcuts()
+    {
+        PreviewKeyDown += (_, e) =>
+        {
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (e.OriginalSource is TextBox && !ctrl) return;
+            switch (e.Key)
+            {
+                case Key.O when ctrl: ChoosePhotos(); break;
+                case Key.R when ctrl: Model.RotateSelected(); break;
+                case Key.OemPlus or Key.Add when ctrl: Model.ZoomIn(); break;
+                case Key.OemMinus or Key.Subtract when ctrl: Model.ZoomOut(); break;
+                case Key.D0 or Key.NumPad0 when ctrl: Model.ZoomToFit(); break;
+                case Key.F1: ShowGuide(); break;
+                case Key.Escape when Model.EditingCorners: Model.CancelCorners(); break;
+                case Key.Enter when Model.EditingCorners && e.OriginalSource is not TextBox: Model.CommitCorners(); break;
+                default: return;
+            }
+            e.Handled = true;
+        };
+    }
+
+    // MARK: reacting to the model
+
+    void OnModelChanged(Change c)
+    {
+        if ((c & Change.Items) != 0) RebuildList();
+        if ((c & (Change.Rows | Change.Item)) != 0) UpdateRows();
+        if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
+        if ((c & Change.Removal) != 0 && Model.PendingRemoval != null) ConfirmRemoval();
+        if ((c & Change.Update) != 0) UpdateBanner();
+        body.Content = Model.Items.Count == 0 ? welcome : workArea;
+
+        bool editing = Model.EditingCorners;
+        viewBar.IsEnabled = !editing;
+        cornerBar.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+        printLabel.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
+        rotateButton.IsEnabled = !Model.IsLoading && Model.SelectedItem != null && !editing;
+        UpdateViewButtons();
+        busy.Visibility = Model.IsLoading ? Visibility.Visible : Visibility.Collapsed;
+        overlayText.Text = Model.IsLoading || Model.Preview != null ? "" : Model.Message;
+        printLabel.Text = Model.ViewMode == ViewMode.Print ? Model.PrintShortLabel : "";
+        zoomButton.Content = Model.ZoomLabel;
+        canvas.Refresh();
+        inspector.Update(c);
+    }
+
+    void UpdateViewButtons()
+    {
+        foreach (var (mode, b) in viewButtons) b.IsChecked = mode == Model.ViewMode;
+    }
+
+    void RebuildList()
+    {
+        updatingList = true;
+        list.Items.Clear();
+        rows.Clear();
+        foreach (var item in Model.Items)
+        {
+            var li = new ListBoxItem { Tag = item.Id, Content = BuildRow(item), Padding = new Thickness(8, 4, 8, 4) };
+            rows[item.Id] = li;
+            list.Items.Add(li);
+        }
+        countText.Text = Model.Items.Count == 1 ? "1 photo" : $"{Model.Items.Count} photos";
+        updatingList = false;
+    }
+
+    FrameworkElement BuildRow(PhotoItem item)
+    {
+        var thumb = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(6), Background = CardStroke, ClipToBounds = true };
+        if (item.Thumbnail is { } t)
+        {
+            var src = WindowsCodec.ToImage(SquareThumb(t.Rotated(item.Rotation)));
+            thumb.Background = new ImageBrush(src) { Stretch = Stretch.UniformToFill };
+        }
+        var name = Text(item.Name, 14);
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        name.MaxHeight = 40;
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 4, 0) };
+        texts.Children.Add(name);
+        string status = item.Missing ? "Photo not found" : item.Status switch
+        {
+            PhotoItem.State.Exported => "✓ Saved",
+            PhotoItem.State.Failed => "Couldn't save",
+            _ => "",
+        };
+        if (status.Length > 0)
+        {
+            var s = Text(status, 12, true);
+            if (item.Status == PhotoItem.State.Exported) s.Foreground = Success;
+            if (item.Status == PhotoItem.State.Failed) s.Foreground = Caution;
+            texts.Children.Add(s);
+        }
+        var remove = new Button
+        {
+            Content = new TextBlock { Text = Glyph.Remove, FontFamily = IconFont, FontSize = 10 },
+            ToolTip = "Remove from the list. The photo file is not deleted.",
+            Padding = new Thickness(6), Opacity = 0, VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+        };
+        remove.Click += (_, _) => Model.RequestRemove(item.Id);
+        var g = new Grid { Width = 230 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Place(g, thumb, 0);
+        Place(g, texts, 1);
+        Place(g, remove, 2);
+        g.MouseEnter += (_, _) => remove.Opacity = 1;
+        g.MouseLeave += (_, _) => remove.Opacity = 0;
+        var menu = new ContextMenu();
+        var mi = new MenuItem { Header = "Remove from List" };
+        mi.Click += (_, _) => Model.RequestRemove(item.Id);
+        menu.Items.Add(mi);
+        g.ContextMenu = menu;
+        return g;
+    }
+
+    static PixelBuffer SquareThumb(PixelBuffer t)
+    {
+        int side = Math.Min(t.Width, t.Height);
+        return t.Crop((t.Width - side) / 2, (t.Height - side) / 2, side, side).Resized(88, 88);
+    }
+
+    void UpdateRows()
+    {
+        foreach (var item in Model.Items)
+            if (rows.TryGetValue(item.Id, out var li)) li.Content = BuildRow(item);
+    }
+
+    void SelectRow()
+    {
+        updatingList = true;
+        list.SelectedItem = Model.Selection is Guid id && rows.TryGetValue(id, out var li) ? li : null;
+        updatingList = false;
+    }
+
+    // MARK: dialogs
+
+    public void ChoosePhotos()
+    {
+        var exts = string.Join(";", Model.Codec.Extensions.Select(e => "*." + e));
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose photos of your artwork",
+            Multiselect = true,
+            Filter = $"Photos|{exts}|All files|*.*",
+        };
+        if (dlg.ShowDialog(this) == true) Model.Add(dlg.FileNames);
+    }
+
+    public void ChooseFolder()
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose where to save" };
+        if (dlg.ShowDialog(this) == true) { Model.CustomFolder = dlg.FolderName; inspector.Update(Change.Preferences); }
+    }
+
+    void ConfirmRemoval()
+    {
+        var request = Model.PendingRemoval;
+        bool ok = Ask(Model.RemovalTitle, Model.RemovalMessage, "Remove", "Cancel");
+        if (ok) Model.ConfirmRemoval(request); else Model.CancelRemoval();
+    }
+
+    /// A small question window in the Windows 11 style. Returns true for the first button.
+    public bool Ask(string title, string message, string yes, string no)
+    {
+        var dlg = new Window
+        {
+            Owner = this, Title = "Clean Page", SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, MaxWidth = 480,
+        };
+        bool result = false;
+        var yesButton = Btn(yes, () => { result = true; dlg.Close(); }, accent: true);
+        var noButton = Btn(no, () => dlg.Close());
+        yesButton.MinWidth = 120; noButton.MinWidth = 120;
+        noButton.IsCancel = true;
+        noButton.IsDefault = true;
+        var buttons = HStack(8, yesButton, noButton);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var content = VStack(12, Text(title, 20, false, FontWeights.SemiBold), Text(message, 14), buttons);
+        content.Margin = new Thickness(24);
+        buttons.Margin = new Thickness(0, 12, 0, 0);
+        dlg.Content = content;
+        dlg.ShowDialog();
+        return result;
+    }
+
+    void UpdateBanner()
+    {
+        if (Model.AvailableUpdate is { } u)
+        {
+            bannerText.Text = $"Clean Page {u.Version} is available. Download it and run it to update; your photos and settings are kept.";
+            banner.Visibility = Visibility.Visible;
+        }
+        else banner.Visibility = Visibility.Collapsed;
+    }
+
+    void ShowGuide()
+    {
+        var w = new Window
+        {
+            Owner = this, Title = "How to Use Clean Page", Width = 820, Height = 760,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+        };
+        w.Content = new Welcome(this, true, () => w.Close()).Root;
+        w.ShowDialog();
+    }
+
+    void ShowAbout()
+    {
+        var w = new Window
+        {
+            Owner = this, Title = "About Clean Page", SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+        };
+        var icon = new Image { Width = 72, Height = 72 };
+        try { icon.Source = new BitmapImage(new Uri("pack://application:,,,/Resources/clean-page.png")); } catch { }
+        var link = Btn("github.com/joaquindelcanto/clean-page", () => Open("https://github.com/joaquindelcanto/clean-page"));
+        var close = Btn("Close", () => w.Close(), accent: true);
+        close.IsCancel = true;
+        close.HorizontalAlignment = HorizontalAlignment.Right;
+        var p = VStack(10, icon, Text("Clean Page", 24, false, FontWeights.SemiBold), Text("Version " + Program.Version, 14, true),
+            Text("Turns phone photos of your drawings into clean, bright images, ready to share or print. Works offline: your photos never leave this computer.", 14),
+            Text("Made by Joaquin del Canto.", 14, true), link, close);
+        p.Margin = new Thickness(28);
+        p.MaxWidth = 420;
+        icon.HorizontalAlignment = HorizontalAlignment.Left;
+        link.HorizontalAlignment = HorizontalAlignment.Left;
+        w.Content = p;
+        w.ShowDialog();
+    }
+}

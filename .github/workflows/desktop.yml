@@ -1,0 +1,80 @@
+# Checks that the Windows and Ubuntu apps still build and clean a photo, every time their code changes.
+# Started by hand with "screenshot", the Windows job also opens the app and prints a picture of its window
+# into the log (base64 JPEG between SCREENSHOT markers), so it can be looked at without a Windows PC.
+name: Build Windows and Ubuntu apps
+
+on:
+  push:
+    branches: [main]
+    paths: ['Core/**', 'desktop/**', 'macOS/Resources/**', '.github/workflows/desktop.yml']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      screenshot:
+        description: "Also open the Windows app and print a screenshot into the log"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the package
+        run: desktop/linux/build-deb.sh 0.0.0-test amd64
+      - name: Install it and clean a photo
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ./desktop/out/clean-page_0.0.0-test_amd64.deb
+          clean-page --version
+          mkdir -p out-test
+          clean-page --process out-test macOS/Resources/welcome-before.jpg
+          ls -la out-test
+          test -s "out-test/welcome-before.jpg" && test -s "out-test/welcome-before 8 x 10 in.pdf"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet publish desktop/CleanPage.Windows/CleanPage.Windows.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o out-win
+          Get-ChildItem out-win
+      - name: Clean a photo
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('--process', 'out-test', 'macOS/Resources/welcome-before.jpg') -Wait -PassThru -NoNewWindow
+          Get-ChildItem out-test
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+          if (-not (Test-Path "out-test/welcome-before.jpg")) { throw "no output" }
+          if (-not (Test-Path "out-test/welcome-before 8 x 10 in.pdf")) { throw "no PDF" }
+      - name: Screenshot
+        if: ${{ inputs.screenshot }}
+        shell: pwsh
+        run: |
+          Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('macOS/Resources/welcome-before.jpg', 'macOS/Resources/welcome-after.jpg')
+          Start-Sleep -Seconds 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $small = New-Object System.Drawing.Bitmap $bmp, ([int]($b.Width * 0.75)), ([int]($b.Height * 0.75))
+          $ms = New-Object System.IO.MemoryStream
+          $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          Write-Output "SCREENSHOT-BEGIN"
+          Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+          Write-Output "SCREENSHOT-END"

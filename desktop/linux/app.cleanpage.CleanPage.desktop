@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Clean Page
+GenericName=Artwork Photo Cleaner
+Comment=Turn phone photos of drawings into clean, bright images
+Exec=clean-page %F
+Icon=app.cleanpage.CleanPage
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=drawing;artwork;scan;photo;crop;straighten;white;
+MimeType=image/jpeg;image/png;image/heif;image/heic;image/webp;image/tiff;
+StartupNotify=true

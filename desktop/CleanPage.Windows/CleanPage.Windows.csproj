@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Windows app: WPF with the Windows 11 (Fluent) look. The screens are written in C# (no XAML). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>CleanPage.Windows</RootNamespace>
+    <AssemblyName>Clean Page</AssemblyName>
+    <Version>1.1.1</Version>
+    <Product>Clean Page</Product>
+    <Company>Joaquin del Canto</Company>
+    <ApplicationIcon>../windows/CleanPage.ico</ApplicationIcon>
+    <ApplicationManifest>../windows/app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CleanPage.Shared/CleanPage.Shared.csproj" />
+  </ItemGroup>
+  <!-- The C engine as cleanpage.dll, built with clang (installed on GitHub's Windows machines). -->
+  <Target Name="BuildEngine" BeforeTargets="BeforeBuild" Condition="'$(OS)' == 'Windows_NT'"
+          Inputs="../../Core/cleanpage_core.c;../../Core/cleanpage_core.h" Outputs="$(BaseIntermediateOutputPath)cleanpage.dll">
+    <MakeDir Directories="$(BaseIntermediateOutputPath)" />
+    <Exec Command="clang -O2 -DCP_BUILDING_DLL -shared -o &quot;$(BaseIntermediateOutputPath)cleanpage.dll&quot; ../../Core/cleanpage_core.c" />
+  </Target>
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <None Include="$(BaseIntermediateOutputPath)cleanpage.dll" Link="cleanpage.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="../../macOS/Resources/welcome-before.jpg" Link="Resources/welcome-before.jpg" />
+    <Resource Include="../../macOS/Resources/welcome-after.jpg" Link="Resources/welcome-after.jpg" />
+    <Resource Include="../../macOS/AppIcon.iconset/icon_256x256.png" Link="Resources/clean-page.png" />
+  </ItemGroup>
+</Project>

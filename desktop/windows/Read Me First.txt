@@ -1,0 +1,28 @@
+CLEAN PAGE FOR WINDOWS
+
+Turns phone photos of drawings on white paper into clean, share-ready images.
+It works entirely offline. Your photos never leave your computer.
+
+INSTALLING
+1. Unzip Clean-Page-Windows.zip (right-click it, then Extract All).
+2. Move "Clean Page.exe" wherever you like, for example your Documents folder,
+   and double-click it.
+3. The first time, Windows may say "Windows protected your PC", because Clean
+   Page is new and not from a big company. Click "More info", then "Run anyway".
+   You only need to do this once.
+Tip: right-click "Clean Page.exe" and choose "Pin to Start" to find it easily.
+Works on Windows 10 and 11.
+
+To open iPhone (HEIC) photos, install the free "HEIF Image Extensions" from the
+Microsoft Store (many computers already have it).
+
+UPDATES
+When a new version is out, Clean Page shows a notice with a Download button.
+Download the new version and replace the old "Clean Page.exe" with it; your
+photos and settings are kept. The newest version is always at:
+https://github.com/joaquindelcanto/clean-page/releases/latest
+
+USING IT
+The first screen walks you through it, and "How to Use Clean Page" in the menu
+(the ... button) brings it back any time.
+Your list of photos and their settings are kept in %LOCALAPPDATA%\Clean Page.
