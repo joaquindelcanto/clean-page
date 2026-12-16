@@ -78,8 +78,23 @@ if [ -d Resources ]; then cp Resources/* "$BUNDLE/Contents/Resources/" 2>>"$LOG"
 if iconutil -c icns AppIcon.iconset -o "$BUNDLE/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1; then :; else echo "icon step skipped" >>"$LOG"; fi
 ditto "$SPARKLE/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework" >>"$LOG" 2>&1 || say_fail
 xattr -cr "$BUNDLE" >>"$LOG" 2>&1
-# Sign the app itself (ad hoc, no Apple certificate). Sparkle keeps its own signature.
-codesign --force --sign - "$BUNDLE" >>"$LOG" 2>&1 || say_fail
+if [ -n "$SIGN_IDENTITY" ]; then
+    # Release builds on GitHub: sign with the Developer ID certificate, inside out, with the
+    # hardened runtime and a secure timestamp, as Apple's notarization requires.
+    echo "  • signing with $SIGN_IDENTITY"
+    sign() { codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp "$@" >>"$LOG" 2>&1; }
+    FW="$BUNDLE/Contents/Frameworks/Sparkle.framework"
+    sign "$FW/Versions/B/XPCServices/Installer.xpc" \
+        && sign --preserve-metadata=entitlements "$FW/Versions/B/XPCServices/Downloader.xpc" \
+        && sign "$FW/Versions/B/Autoupdate" \
+        && sign "$FW/Versions/B/Updater.app" \
+        && sign "$FW" \
+        && sign "$BUNDLE" \
+        || { echo "Signing with the Developer ID certificate failed." | tee -a "$LOG"; say_fail; }
+else
+    # Everyday builds: sign the app itself ad hoc (no Apple certificate). Sparkle keeps its own signature.
+    codesign --force --sign - "$BUNDLE" >>"$LOG" 2>&1 || say_fail
+fi
 codesign --verify --deep --strict "$BUNDLE" >>"$LOG" 2>&1 || { echo "The finished app did not pass the signature check." | tee -a "$LOG"; say_fail; }
 
 echo "  • creating the disk image"

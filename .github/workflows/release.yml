@@ -7,6 +7,9 @@
 #   appcast.xml     what copies of Clean Page read to find out about updates (SUFeedURL in Info.plist).
 #                   It describes this version and carries its EdDSA signature.
 #
+# The app is signed with the owner's Developer ID certificate and notarized by Apple, so macOS opens it
+# without warnings (secrets MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD, APPLE_ID,
+# APPLE_APP_PASSWORD, APPLE_TEAM_ID; set up once with "Set Up Apple Signing.command").
 # The update is signed with the SPARKLE_PRIVATE_KEY secret (set up once with "Set Up Updates.command").
 # The release notes shown in the app's update window come from the release text on GitHub,
 # or from the tag's message when the release does not exist yet.
@@ -37,7 +40,7 @@ concurrency:
 jobs:
   release:
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 30
+    timeout-minutes: 60   # Apple's notarization usually takes a few minutes, occasionally longer
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -84,14 +87,82 @@ jobs:
           print("The update key matches Info.plist.")
           PY
 
+      - name: Import the Developer ID certificate
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The $name secret is missing: run macOS/Set Up Apple Signing.command first."; exit 1
+            fi
+          done
+          # A keychain that exists only for this run, with a random password; deleted at the end.
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          ( umask 077; printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12" )
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign \
+            || { rm -f "$RUNNER_TEMP/cert.p12"; echo "::error::The certificate could not be imported. Is MACOS_CERTIFICATE_PASSWORD right?"; exit 1; }
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # Apple's intermediate certificate for Developer ID, so the signature's chain is complete.
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer \
+            && security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN" >/dev/null 2>&1 || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -o '"Developer ID Application: [^"]*"' | head -n 1 | tr -d '"')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::MACOS_CERTIFICATE_P12 does not contain a valid Developer ID Application certificate with its private key."; exit 1
+          fi
+          case "$IDENTITY" in
+            *"($APPLE_TEAM_ID)") ;;
+            *) echo "::error::The certificate ($IDENTITY) is not for team APPLE_TEAM_ID."; exit 1 ;;
+          esac
+          echo "Signing as: $IDENTITY"
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          # Check the notarization login now rather than after the build.
+          xcrun notarytool history --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" >/dev/null \
+            || { echo "::error::Apple did not accept APPLE_ID / APPLE_APP_PASSWORD / APPLE_TEAM_ID for notarization."; exit 1; }
+
       - name: Build
         run: bash "macOS/Build Clean Page.command"
+
+      - name: Notarize with Apple
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cp "macOS/Clean Page.dmg" Clean-Page.dmg
+          codesign --force --sign "$SIGN_IDENTITY" --timestamp Clean-Page.dmg
+          xcrun notarytool submit Clean-Page.dmg --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait --output-format json > notary.json || true
+          cat notary.json; echo
+          STATUS="$(python3 -c "import json;print(json.load(open('notary.json')).get('status',''))" 2>/dev/null)"
+          if [ "$STATUS" != "Accepted" ]; then
+            ID="$(python3 -c "import json;print(json.load(open('notary.json')).get('id',''))" 2>/dev/null)"
+            [ -n "$ID" ] && xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            echo "::error::Apple did not accept the app for notarization (status: ${STATUS:-unknown}). The log above says why."; exit 1
+          fi
+          xcrun stapler staple Clean-Page.dmg
+          xcrun stapler validate Clean-Page.dmg
+          # Check the result the way a Mac will: the app inside must be accepted as notarized Developer ID.
+          MOUNT="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" Clean-Page.dmg >/dev/null
+          spctl --assess --type execute -vv "$MOUNT/Clean Page.app"
+          hdiutil detach "$MOUNT" >/dev/null
 
       - name: Sign the update
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          cp "macOS/Clean Page.dmg" Clean-Page.dmg
           . macOS/Sparkle.sh
           SIG="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "macOS/$SPARKLE/bin/sign_update" -p --ed-key-file - Clean-Page.dmg)"
           [ -n "$SIG" ] || { echo "::error::Signing the update failed."; exit 1; }
@@ -143,6 +214,11 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --title "Clean Page $CP_VERSION" --notes-file notes.md
           gh release upload "$TAG" Clean-Page.dmg appcast.xml --clobber
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          if [ -n "$KEYCHAIN" ]; then security delete-keychain "$KEYCHAIN" || true; fi
 
       - name: Keep the build log
         if: always()

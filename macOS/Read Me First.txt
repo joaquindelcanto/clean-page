@@ -5,13 +5,8 @@ It works entirely offline. Your photos never leave your Mac.
 
 INSTALLING
 1. Drag "Clean Page" onto the Applications folder.
-2. The first time you open it, macOS will say it can't check the app, because it
-   was made by an individual and not registered with Apple. To allow it:
-   - Open System Settings > Privacy & Security.
-   - Scroll down to the message about Clean Page and click "Open Anyway".
-   - Confirm with your password or Touch ID.
-   (On older versions of macOS: right-click the app, choose Open, then Open.)
-   You only need to do this once.
+2. Open it. macOS checks it with Apple and asks whether you want to open an app
+   downloaded from the internet: click Open. You only see this once.
 
 UPDATES
 Clean Page checks for a new version once a day and asks before installing it.
