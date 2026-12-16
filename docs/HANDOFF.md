@@ -46,6 +46,7 @@ On the user's Mac: `~/Development/Projects/Claude/clean-page/` (moved there on D
 | `iOS/project.yml` | The Xcode project for XcodeGen (generated on GitHub; `CleanPage.xcodeproj` and `Info.plist` are not in git). Bridging header is `Core/cleanpage_core.h`; sources also include `Shared/` and `Core/`. |
 | `iOS/Assets.xcassets` | App icon (the Mac icon squared off, no transparency) and `Logo` for the welcome guide. |
 | `iOS/Set Up TestFlight.command` | One-time setup: app ID, App Store Connect app, API key secrets. |
+| `PRIVACY.md` | Privacy policy for all versions (collects nothing; desktop apps check GitHub for updates). Linked from TestFlight Test Information; keep it true when adding features. |
 | `tools/` | Scripts for testing the C core on Linux (section 7). |
 | `docs/HANDOFF.md` | This file. A copy is kept as the claude.ai project doc `clean-page-app-spec`. |
 | `Tests/` | Where the user drops photos that came out wrong, with the app's output in `Tests/Cleaned/`. Look here when a problem is reported. Not in git. |

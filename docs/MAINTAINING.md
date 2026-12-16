@@ -19,6 +19,7 @@ Last updated: December 16, 2026 (Clean Page 1.2 for Mac, Windows and Ubuntu; iPh
 | Secrets used by the builds | Repository Settings > Secrets and variables > Actions |
 | Apple developer account | https://developer.apple.com/account (individual membership, Team ID `65X6425BY6`) |
 | iPhone/iPad app, testers | App Store Connect: https://appstoreconnect.apple.com (app "Clean Page", bundle ID `app.cleanpage.CleanPage`), TestFlight tab |
+| Privacy policy (linked from App Store Connect) | https://github.com/joaquindelcanto/clean-page/blob/main/PRIVACY.md (the file `PRIVACY.md`; update it, and its date, if the apps ever collect or send anything new) |
 | Technical notes on the app itself | `docs/HANDOFF.md` (how the image processing and interface work, history of decisions) |
 
 Folders: `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `iOS/` (the iPhone/iPad app; `iOS/project.yml` describes its Xcode project), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
