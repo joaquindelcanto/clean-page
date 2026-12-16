@@ -1,0 +1,93 @@
+# Checks that the iPhone/iPad app still builds, every time its code (or the shared engine) changes.
+# Started by hand with "screenshots", it also runs the app in iPhone and iPad simulators and prints pictures of
+# its screens into the log (base64 JPEG between SCREENSHOT-BEGIN <name> and SCREENSHOT-END lines).
+# It signs nothing and uses no secrets; ios-release.yml sends builds to TestFlight.
+name: Build iPhone and iPad app
+
+on:
+  push:
+    branches: [main]
+    paths: ['Core/**', 'Shared/**', 'iOS/**', 'macOS/Resources/**', '.github/workflows/ios.yml']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      screenshots:
+        description: "Also run the app in simulators and print screenshots into the log"
+        type: boolean
+        default: false
+      runner:
+        description: "GitHub machine to build on"
+        default: macos-26-intel
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+      - name: Make the Xcode project
+        working-directory: iOS
+        run: xcodegen generate
+      - name: Build for the simulator
+        working-directory: iOS
+        run: |
+          set -o pipefail
+          xcodebuild -project CleanPage.xcodeproj -scheme CleanPage -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: |BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log || { grep -B2 -A6 "error:" build.log | head -150; exit 1; }
+      - name: Screenshots
+        if: ${{ inputs.screenshots }}
+        working-directory: iOS
+        run: |
+          APP=$(find build/Build/Products -name "Clean Page.app" -maxdepth 3 | head -1)
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          echo "runtime $RUNTIME"
+          shot() {   # shot <device> <name>
+            xcrun simctl io "$1" screenshot /tmp/shot.png >/dev/null 2>&1
+            sips -s format jpeg -s formatOptions 70 -Z 1100 /tmp/shot.png --out /tmp/shot.jpg >/dev/null
+            echo "SCREENSHOT-BEGIN $2"; base64 -i /tmp/shot.jpg; echo "SCREENSHOT-END"
+          }
+          seed() {   # seed <device>: two saved drawings made from the welcome photo
+            DATA=$(xcrun simctl get_app_container "$1" app.cleanpage.CleanPage data)
+            python3 - "$DATA" ../macOS/Resources/welcome-before.jpg <<'PY'
+          import json, os, shutil, sys
+          root = os.path.join(sys.argv[1], "Library/Application Support/Clean Page/Projects")
+          for i, (pid, name, day) in enumerate([("11111111-1111-1111-1111-111111111111", "Heart Energies", "2026-12-16"),
+                                                ("22222222-2222-2222-2222-222222222222", "Second Drawing", "2026-12-12")]):
+              d = os.path.join(root, pid); os.makedirs(d, exist_ok=True)
+              shutil.copy(sys.argv[2], os.path.join(d, "original.jpg"))
+              json.dump({"id": pid, "created": day + "T15:00:00Z", "modified": day + "T15:00:00Z", "name": name,
+                         "rotation": 0, "settings": {"keepPage": False, "margin": 0.2, "whitening": 0.5, "contrast": 1,
+                         "vividness": 1, "printWidth": 8, "printHeight": 10, "printMatchOrientation": True},
+                         "originalFileName": "original.jpg"}, open(os.path.join(d, "project.json"), "w"))
+          PY
+          }
+          run() {    # run <device> <name> [launch arguments]
+            DEV=$1; NAME=$2; shift 2
+            xcrun simctl terminate "$DEV" app.cleanpage.CleanPage >/dev/null 2>&1 || true
+            xcrun simctl launch "$DEV" app.cleanpage.CleanPage "$@" >/dev/null
+            sleep 9
+            shot "$DEV" "$NAME"
+          }
+          for DEVICE in "iPhone 13 mini" "iPad Pro (12.9-inch) (6th generation)"; do
+            UDID=$(xcrun simctl create "CP $DEVICE" "$DEVICE" "$RUNTIME" 2>/dev/null) || { echo "no $DEVICE simulator"; continue; }
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+            xcrun simctl install "$UDID" "$APP"
+            TAG=$(echo "$DEVICE" | tr -cd 'A-Za-z0-9')
+            run "$UDID" "$TAG-welcome"
+            seed "$UDID"
+            run "$UDID" "$TAG-projects"
+            run "$UDID" "$TAG-editor" -CPOpen 11111111-1111-1111-1111-111111111111
+            run "$UDID" "$TAG-print" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen print
+            run "$UDID" "$TAG-corners" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen corners
+            run "$UDID" "$TAG-share" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen share
+            xcrun simctl shutdown "$UDID" || true
+          done

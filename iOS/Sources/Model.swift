@@ -1,0 +1,494 @@
+import SwiftUI
+import UIKit
+import Photos
+import UniformTypeIdentifiers
+
+/// One drawing the user is working on. It is a saved project: the photo is copied into the project's folder and
+/// every change is written to disk (ProjectStore), so it reopens exactly as it was left.
+final class PhotoItem: ObservableObject, Identifiable {
+    let id: UUID
+    let created: Date
+    let originalFileName: String
+    @Published var name: String { didSet { changed() } }
+    @Published var rotation: Int { didSet { changed() } }           // quarter turns clockwise
+    @Published var settings: PhotoSettings { didSet { changed() } }
+    var quad: [CGPoint]? { didSet { changed() } }                   // nil = find the page automatically
+    @Published var thumbnail: UIImage?
+    var onChange: (() -> Void)?
+
+    init(record r: ProjectRecord) {
+        id = r.id
+        created = r.created
+        originalFileName = r.originalFileName ?? "original.jpg"
+        name = r.name
+        rotation = r.rotation
+        quad = r.quad
+        settings = r.settings
+    }
+
+    var folder: URL { ProjectStore.shared.folder(for: id) }
+    var url: URL { folder.appendingPathComponent(originalFileName) }
+    var thumbURL: URL { folder.appendingPathComponent("thumbnail.jpg") }
+    var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    var record: ProjectRecord {
+        ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
+                      originalFileName: originalFileName)
+    }
+
+    /// "Today", "Yesterday" or a short date.
+    var dateLabel: String {
+        let cal = Calendar.current
+        if cal.isDateInToday(created) { return "Today" }
+        if cal.isDateInYesterday(created) { return "Yesterday" }
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate(cal.isDate(created, equalTo: Date(), toGranularity: .year) ? "MMM d" : "MMM d, yyyy")
+        return f.string(from: created)
+    }
+
+    private func changed() { onChange?() }
+}
+
+enum RemovalRequest: Identifiable {
+    case some([UUID])
+    var id: String {
+        switch self { case .some(let ids): return ids.map { $0.uuidString }.joined(separator: ",") }
+    }
+    var ids: [UUID] { switch self { case .some(let ids): return ids } }
+}
+
+enum ViewMode: String, CaseIterable, Identifiable {
+    case cleaned, instagram, print, transparent, original
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .cleaned: return "Cleaned"
+        case .instagram: return "Instagram 3:4"
+        case .print: return "Print"
+        case .transparent: return "Transparent"
+        case .original: return "Original"
+        }
+    }
+    /// For the narrow iPhone switcher.
+    var shortTitle: String {
+        switch self {
+        case .cleaned: return "Cleaned"
+        case .instagram: return "3:4"
+        case .print: return "Print"
+        case .transparent: return "PNG"
+        case .original: return "Original"
+        }
+    }
+}
+
+/// A tiny thread-safe counter used to skip work that has been superseded.
+final class Ticket {
+    private let lock = NSLock()
+    private var current = 0
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; current += 1; return current }
+    func isCurrent(_ t: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return t == current }
+}
+
+final class AppModel: ObservableObject {
+    @Published var items: [PhotoItem] = []                  // newest first
+    @Published var selection: UUID? { didSet { if selection != oldValue { loadSession() } } }
+    @Published var viewMode: ViewMode = .cleaned { didSet { if viewMode != oldValue { refreshPreview() } } }
+    @Published var preview: CGImage?
+    @Published var previewMode: ViewMode = .cleaned
+    @Published var originalImage: CGImage?
+    @Published var photoSize: CGSize = .zero
+    @Published var sessionQuad: [CGPoint] = []
+    @Published var autoMargins: [Bool] = [true, true, true, true]   // left, right, top, bottom: what the app chose
+    @Published var isLoading = false
+    @Published var message = ""
+    @Published var zoomedIn = false { didSet { if zoomedIn != oldValue { refreshPreview() } } }
+    @Published var removalRequest: RemovalRequest?
+    @Published var printInfo: PrintInfo?
+
+    // What is on screen. Kept here so the camera, library and share sheet can be opened from anywhere.
+    @Published var showCamera = false
+    @Published var showLibrary = false
+    @Published var showShare = false
+    @Published var showGuide = false
+    @Published var showCorners = false
+
+    // What the Share sheet makes. Kept between launches.
+    @Published var shareMain: Bool { didSet { UserDefaults.standard.set(shareMain, forKey: "shareMain") } }
+    @Published var shareInstagram: Bool { didSet { UserDefaults.standard.set(shareInstagram, forKey: "shareInstagram") } }
+    @Published var sharePNG: Bool { didSet { UserDefaults.standard.set(sharePNG, forKey: "sharePNG") } }
+    @Published var sharePrint: Bool { didSet { UserDefaults.standard.set(sharePrint, forKey: "sharePrint") } }
+    @Published var sharePDF: Bool { didSet { UserDefaults.standard.set(sharePDF, forKey: "sharePDF") } }
+    @Published var autoCapture: Bool { didSet { UserDefaults.standard.set(autoCapture, forKey: "autoCapture") } }
+
+    private let work = DispatchQueue(label: "cleanpage.work", qos: .userInitiated)
+    private let thumbs = DispatchQueue(label: "cleanpage.thumbs", qos: .utility)
+    private var session: PageSession?
+    private var sessionItem: UUID?
+    private let loadTicket = Ticket()
+    private let renderTicket = Ticket()
+    private var pendingSaves: [UUID: DispatchWorkItem] = [:]
+
+    init() {
+        let d = UserDefaults.standard
+        func flag(_ key: String, _ def: Bool) -> Bool { d.object(forKey: key) as? Bool ?? def }
+        shareMain = flag("shareMain", true)
+        shareInstagram = flag("shareInstagram", true)
+        sharePNG = flag("sharePNG", false)
+        sharePrint = flag("sharePrint", false)
+        sharePDF = flag("sharePDF", false)
+        autoCapture = flag("autoCapture", true)
+        loadSavedProjects()
+        openForScreenshots()
+    }
+
+    /// GitHub's build check starts the app in the simulator with, for example, `-CPOpen <project id> -CPScreen share`
+    /// to take pictures of each screen. Nothing happens without those launch arguments.
+    private func openForScreenshots() {
+        let d = UserDefaults.standard
+        guard let s = d.string(forKey: "CPOpen"), let id = UUID(uuidString: s) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            self.selection = id
+            switch d.string(forKey: "CPScreen") ?? "" {
+            case "share": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showShare = true }
+            case "corners": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showCorners = true }
+            case "print": self.viewMode = .print
+            default: break
+            }
+        }
+    }
+
+    var selectedItem: PhotoItem? { items.first { $0.id == selection } }
+    var hasSession: Bool { session != nil && sessionItem == selection && !isLoading }
+
+    // MARK: projects
+
+    private func loadSavedProjects() {
+        for r in ProjectStore.shared.loadAll().reversed() {
+            guard r.originalFileName != nil else { continue }
+            let item = PhotoItem(record: r)
+            watch(item)
+            items.append(item)
+            loadThumbnail(item)
+        }
+    }
+
+    /// Save a project shortly after it changes (several quick changes are saved once).
+    private func watch(_ item: PhotoItem) {
+        item.onChange = { [weak self, weak item] in
+            guard let self = self, let item = item else { return }
+            self.pendingSaves[item.id]?.cancel()
+            let job = DispatchWorkItem { [weak item] in
+                guard let item = item else { return }
+                ProjectStore.shared.save(item.record)
+            }
+            self.pendingSaves[item.id] = job
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: job)
+        }
+    }
+
+    private func loadThumbnail(_ item: PhotoItem) {
+        let thumb = item.thumbURL, url = item.url
+        thumbs.async {
+            var image = UIImage(contentsOfFile: thumb.path)
+            if image == nil, let cg = Engine.thumbnail(url, size: 400) { image = UIImage(cgImage: cg) }
+            DispatchQueue.main.async { item.thumbnail = image }
+        }
+    }
+
+    /// A name for a new drawing, such as "Drawing Dec 16".
+    static func newName() -> String {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMM d")
+        return "Drawing " + f.string(from: Date())
+    }
+
+    /// Adds a photo (from the camera or the library) as a new project and opens it. Returns false if it can't be stored.
+    @discardableResult
+    func addPhoto(data: Data, fileExtension: String) -> Bool {
+        let id = UUID()
+        guard let file = ProjectStore.shared.storeOriginal(data, fileExtension: fileExtension, for: id) else {
+            message = "The photo couldn't be saved. Is the iPhone full?"
+            return false
+        }
+        var record = ProjectRecord(id: id, name: Self.newName(), originalFileName: file)
+        record.modified = Date()
+        let item = PhotoItem(record: record)
+        watch(item)
+        ProjectStore.shared.save(item.record)
+        items.insert(item, at: 0)
+        loadThumbnail(item)
+        viewMode = .cleaned
+        selection = id
+        return true
+    }
+
+    func rename(_ item: PhotoItem, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !n.isEmpty { item.name = n }
+    }
+
+    func requestRemove(_ ids: [UUID]) { if !ids.isEmpty { removalRequest = .some(ids) } }
+
+    var removalTitle: String {
+        guard let ids = removalRequest?.ids else { return "" }
+        if ids.count == 1 {
+            return "Remove “" + (items.first { $0.id == ids[0] }?.name ?? "this drawing") + "”?"
+        }
+        return "Remove " + String(ids.count) + " drawings?"
+    }
+
+    var removalMessage: String {
+        let many = (removalRequest?.ids.count ?? 0) > 1
+        return (many ? "Their photos, corners and settings" : "Its photo, corners and settings")
+            + " will be deleted from Clean Page. Pictures you already saved to Photos or Files are not affected."
+    }
+
+    func confirmRemoval(_ request: RemovalRequest?) {
+        removalRequest = nil
+        guard let ids = request?.ids else { return }
+        for id in ids {
+            guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
+            pendingSaves[id]?.cancel()
+            pendingSaves[id] = nil
+            items[index].onChange = nil
+            items.remove(at: index)
+            ProjectStore.shared.delete(id)
+            if selection == id { selection = nil }
+        }
+    }
+
+    // MARK: the open drawing
+
+    private func loadSession() {
+        zoomedIn = false
+        guard let item = selectedItem else {
+            _ = loadTicket.next()
+            session = nil; sessionItem = nil; preview = nil; originalImage = nil; isLoading = false; printInfo = nil
+            return
+        }
+        let ticket = loadTicket.next()
+        isLoading = true
+        preview = nil
+        message = ""
+        let url = item.url, quad = item.quad, id = item.id, rotation = item.rotation
+        work.async { [weak self] in
+            guard let self = self, self.loadTicket.isCurrent(ticket) else { return }
+            let s = PageSession(url: url, quad: quad, rotation: rotation)
+            DispatchQueue.main.async {
+                guard self.loadTicket.isCurrent(ticket) else { return }
+                self.isLoading = false
+                self.session = s
+                self.sessionItem = id
+                if let s = s {
+                    self.originalImage = s.original
+                    self.photoSize = s.photoSize
+                    self.sessionQuad = s.quad
+                    let a = s.analysis
+                    self.autoMargins = [a.bleedL == 0, a.bleedR == 0, a.bleedT == 0, a.bleedB == 0]
+                    self.refreshPreview()
+                } else {
+                    self.originalImage = nil
+                    self.preview = nil
+                    self.message = FileManager.default.fileExists(atPath: url.path)
+                        ? "This photo couldn't be opened." : "This drawing's photo is missing."
+                }
+            }
+        }
+    }
+
+    func refreshPreview() {
+        guard let s = session, let item = selectedItem, sessionItem == item.id else { return }
+        let ticket = renderTicket.next()
+        let settings = item.settings
+        printInfo = settings.printSpec.isValid ? Engine.printInfo(s, settings: settings, spec: settings.printSpec) : nil
+        let mode = viewMode
+        let full = zoomedIn && mode != .instagram
+        if mode == .original {
+            if full {
+                work.async { [weak self] in
+                    let image = s.originalFull()
+                    DispatchQueue.main.async {
+                        guard let self = self, self.renderTicket.isCurrent(ticket) else { return }
+                        self.preview = image; self.previewMode = .original
+                    }
+                }
+            } else {
+                preview = s.original; previewMode = .original
+            }
+            return
+        }
+        var kind: OutputKind = .main
+        if mode == .instagram { kind = .instagram }
+        if mode == .print && settings.printSpec.isValid { kind = .print(settings.printSpec) }
+        let thumbURL = item.thumbURL
+        work.async { [weak self] in
+            guard let self = self, self.renderTicket.isCurrent(ticket) else { return }
+            var image: CGImage?
+            if let buffer = Engine.render(s, settings: settings, full: full, output: kind) {
+                if mode == .transparent {
+                    cp_white_to_alpha(buffer.ptr, Int32(buffer.width), Int32(buffer.height), Int32(buffer.stride))
+                    image = buffer.cgImage(alpha: true)
+                } else {
+                    image = buffer.cgImage()
+                }
+                // the Projects grid shows each drawing as it was last cleaned
+                if mode == .cleaned && !full, self.renderTicket.isCurrent(ticket) {
+                    let scale = 400.0 / Double(max(buffer.width, buffer.height))
+                    let small = scale < 1 ? buffer.resized(width: Int(Double(buffer.width) * scale), height: Int(Double(buffer.height) * scale)) : buffer
+                    if let cg = small.cgImage(), Engine.write(cg, to: thumbURL, type: .jpeg, quality: 0.8) {
+                        let thumb = UIImage(cgImage: cg)
+                        DispatchQueue.main.async { item.thumbnail = thumb }
+                    }
+                }
+            }
+            let result = image
+            DispatchQueue.main.async {
+                if self.renderTicket.isCurrent(ticket) {
+                    self.preview = result
+                    self.previewMode = mode
+                }
+            }
+        }
+    }
+
+    /// Change the open drawing's settings and redraw.
+    func update(_ change: (inout PhotoSettings) -> Void) {
+        guard let item = selectedItem else { return }
+        var s = item.settings
+        change(&s)
+        guard s != item.settings else { return }
+        item.settings = s
+        refreshPreview()
+    }
+
+    func resetSettings() {
+        update { $0 = PhotoSettings() }
+    }
+
+    func applyToAll() {
+        guard let source = selectedItem else { return }
+        // which sides get a margin depends on each drawing, so those choices are not copied
+        for item in items where item.id != source.id {
+            var s = source.settings
+            s.marginL = item.settings.marginL; s.marginR = item.settings.marginR
+            s.marginT = item.settings.marginT; s.marginB = item.settings.marginB
+            item.settings = s
+        }
+        message = "These settings now apply to every drawing."
+    }
+
+    func marginOn(_ side: Int) -> Bool {
+        guard let s = selectedItem?.settings else { return true }
+        let manual = [s.marginL, s.marginR, s.marginT, s.marginB][side]
+        return manual ?? autoMargins[side]
+    }
+
+    func setMargin(_ side: Int, _ on: Bool) {
+        update { s in
+            switch side {
+            case 0: s.marginL = on
+            case 1: s.marginR = on
+            case 2: s.marginT = on
+            default: s.marginB = on
+            }
+        }
+    }
+
+    func rotateSelected() {
+        guard let item = selectedItem else { return }
+        if let q = item.quad, q.count == 4, hasSession, photoSize.height > 0 {
+            // carry hand-placed corners along with the photo: (x, y) -> (height - y, x)
+            let h = photoSize.height
+            let turned = q.map { CGPoint(x: h - $0.y, y: $0.x) }
+            item.quad = [turned[3], turned[0], turned[1], turned[2]]
+        } else {
+            item.quad = nil
+        }
+        item.rotation = (item.rotation + 1) % 4
+        loadSession()
+    }
+
+    func setCorners(_ quad: [CGPoint]) {
+        guard let item = selectedItem, quad.count == 4 else { return }
+        item.quad = quad
+        loadSession()
+    }
+
+    func findPageAutomatically() {
+        guard let item = selectedItem else { return }
+        item.quad = nil
+        loadSession()
+    }
+
+    func wholePhotoQuad() -> [CGPoint] { Engine.wholeFrame(photoSize) }
+
+    // MARK: print size
+
+    var printSummary: String {
+        guard let item = selectedItem else { return "" }
+        guard item.settings.printSpec.isValid else { return "Enter a width and height between 0.5 and 100 inches." }
+        guard let info = printInfo else { return "Working out the resolution…" }
+        let size = PrintSpec.label(info.width, info.height, times: "×")
+        var text = "\(size) at \(Int(info.nativeDPI.rounded())) dpi, \(info.quality)."
+        if info.nativeDPI > PrintSpec.maxDPI { text += " Saved at \(Int(PrintSpec.maxDPI)) dpi." }
+        return text
+    }
+
+    var printShortLabel: String {
+        guard let info = printInfo else { return "" }
+        return PrintSpec.label(info.width, info.height, times: "×") + " · \(Int(info.nativeDPI.rounded())) dpi"
+    }
+
+    // MARK: sharing and saving
+
+    var shareCount: Int {
+        [shareMain, shareInstagram, sharePNG, sharePrint, sharePrint && sharePDF].filter { $0 }.count
+    }
+
+    /// Makes the chosen pictures of the open drawing in a temporary folder, then hands them over on the main thread.
+    func makeShareFiles(_ done: @escaping ([URL]) -> Void) {
+        guard let item = selectedItem else { done([]); return }
+        let current = hasSession ? session : nil
+        let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings, name = item.name
+        let main = shareMain, ig = shareInstagram, png = sharePNG, pdf = sharePDF
+        let print: PrintSpec? = sharePrint && settings.printSpec.isValid ? settings.printSpec : nil
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+        work.async {
+            try? FileManager.default.removeItem(at: dir)
+            let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            var files: [URL] = []
+            autoreleasepool {
+                if let s = current ?? PageSession(url: url, quad: quad, rotation: rotation),
+                   let written = Engine.export(s, settings: settings, source: url, name: name, folder: folder,
+                                               instagram: ig, png: png, print: print, printPDF: pdf && print != nil) {
+                    files = written
+                    if !main, written.count > 1 { files.removeFirst() }     // the cleaned JPEG is always written first
+                }
+            }
+            DispatchQueue.main.async { done(files) }
+        }
+    }
+
+    /// Adds the pictures among `files` to the Photos library (PDFs can't go there).
+    func saveToPhotos(_ files: [URL], done: @escaping (String) -> Void) {
+        let pictures = files.filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
+        guard !pictures.isEmpty else { done("There are no pictures to save to Photos."); return }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async { done("Clean Page isn't allowed to add to Photos. You can allow it in Settings › Clean Page › Photos.") }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                for url in pictures {
+                    PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: nil)
+                }
+            }) { ok, _ in
+                let skipped = files.count - pictures.count
+                var text = ok ? (pictures.count == 1 ? "Saved 1 picture to Photos." : "Saved \(pictures.count) pictures to Photos.")
+                              : "The pictures couldn't be saved to Photos."
+                if ok && skipped > 0 { text += " The PDF can be saved to Files instead." }
+                DispatchQueue.main.async { done(text) }
+            }
+        }
+    }
+}

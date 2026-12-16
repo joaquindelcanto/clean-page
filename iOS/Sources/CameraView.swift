@@ -1,0 +1,477 @@
+import SwiftUI
+import AVFoundation
+import Vision
+import CoreMotion
+
+/// Runs the camera, finds the page in the live picture, watches the phone's tilt and takes the photo.
+final class CameraController: NSObject, ObservableObject {
+    enum State { case starting, running, denied, unavailable }
+
+    @Published var state: State = .starting
+    @Published var quad: [CGPoint]?                 // page corners, 0...1 across and down the picture as shown
+    @Published var holdProgress: Double = 0          // 0...1 towards an automatic photo
+    @Published var steady = false
+    @Published var tilt = CGPoint.zero               // gravity across and down the screen
+    @Published var nearlyFlat = false
+    @Published var level = false
+    @Published var capturing = false
+    @Published var flash = false
+    @Published var portrait = true                    // the picture is taller than wide
+    var autoCapture = true
+    var onPhoto: ((Data, String) -> Void)?
+
+    let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "cleanpage.camera")
+    private let visionQueue = DispatchQueue(label: "cleanpage.camera.vision")
+    private let photoOutput = AVCapturePhotoOutput()
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private let motion = CMMotionManager()
+    private var lastAnalysis: CFTimeInterval = 0     // visionQueue only
+    private var visionOrientation: CGImagePropertyOrientation = .right   // visionQueue only
+    private var rotationAngle: CGFloat = 90
+    private var misses = 0
+    private var steadySince: Date?
+    private var lastShot = Date.distantPast
+    private var phoneStill = true
+    private var pendingExtension = "jpg"
+    private var configured = false
+
+    static let holdTime = 1.0                          // seconds the page must stay still before an automatic photo
+
+    func start() {
+        startMotion()
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            configure()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { ok in
+                DispatchQueue.main.async { if ok { self.configure() } else { self.state = .denied } }
+            }
+        default:
+            state = .denied
+        }
+    }
+
+    func stop() {
+        motion.stopDeviceMotionUpdates()
+        sessionQueue.async { if self.session.isRunning { self.session.stopRunning() } }
+    }
+
+    /// Match the camera to how the screen is turned (always portrait on iPhone).
+    func setInterfaceOrientation(_ o: UIInterfaceOrientation) {
+        let angle: CGFloat
+        let vo: CGImagePropertyOrientation
+        switch o {
+        case .landscapeRight: angle = 0; vo = .up
+        case .landscapeLeft: angle = 180; vo = .down
+        case .portraitUpsideDown: angle = 270; vo = .left
+        default: angle = 90; vo = .right
+        }
+        rotationAngle = angle
+        portrait = angle == 90 || angle == 270
+        quad = nil
+        visionQueue.async { self.visionOrientation = vo }
+        sessionQueue.async {
+            if let c = self.photoOutput.connection(with: .video), c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
+        }
+    }
+
+    var previewAngle: CGFloat { rotationAngle }
+
+    private func configure() {
+        sessionQueue.async {
+            if self.configured {
+                if !self.session.isRunning { self.session.startRunning() }
+                DispatchQueue.main.async { self.state = .running }
+                return
+            }
+            guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+                  let input = try? AVCaptureDeviceInput(device: device) else {
+                DispatchQueue.main.async { self.state = .unavailable }
+                return
+            }
+            self.session.beginConfiguration()
+            self.session.sessionPreset = .photo
+            if self.session.canAddInput(input) { self.session.addInput(input) }
+            if self.session.canAddOutput(self.photoOutput) { self.session.addOutput(self.photoOutput) }
+            self.videoOutput.alwaysDiscardsLateVideoFrames = true
+            self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            self.videoOutput.setSampleBufferDelegate(self, queue: self.visionQueue)
+            if self.session.canAddOutput(self.videoOutput) { self.session.addOutput(self.videoOutput) }
+            self.photoOutput.maxPhotoQualityPrioritization = .quality
+            if let dims = device.activeFormat.supportedMaxPhotoDimensions.last { self.photoOutput.maxPhotoDimensions = dims }
+            if let c = self.photoOutput.connection(with: .video), c.isVideoRotationAngleSupported(self.rotationAngle) {
+                c.videoRotationAngle = self.rotationAngle
+            }
+            self.session.commitConfiguration()
+            if (try? device.lockForConfiguration()) != nil {
+                if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+                if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+                device.unlockForConfiguration()
+            }
+            self.configured = true
+            self.session.startRunning()
+            DispatchQueue.main.async { self.state = .running }
+        }
+    }
+
+    private func startMotion() {
+        guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
+        motion.deviceMotionUpdateInterval = 1.0 / 20
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
+            guard let self = self, let m = m else { return }
+            let g = m.gravity
+            self.nearlyFlat = g.z < -0.8                       // camera facing down, as over a drawing on a table
+            self.tilt = CGPoint(x: g.x, y: -g.y)
+            self.level = self.nearlyFlat && (g.x * g.x + g.y * g.y).squareRoot() < 0.06
+            let r = m.rotationRate
+            self.phoneStill = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot() < 0.3
+        }
+    }
+
+    /// A new outline from the live picture (or none).
+    fileprivate func update(_ q: [CGPoint]?) {
+        guard state == .running, !capturing else { return }
+        let now = Date()
+        guard let q = q else {
+            misses += 1
+            if misses > 3 { quad = nil; steadySince = nil; steady = false; holdProgress = 0 }
+            return
+        }
+        misses = 0
+        if let old = quad, old.count == 4 {
+            var moved: CGFloat = 0
+            for i in 0..<4 { moved = max(moved, hypot(old[i].x - q[i].x, old[i].y - q[i].y)) }
+            quad = (0..<4).map { CGPoint(x: old[$0].x * 0.4 + q[$0].x * 0.6, y: old[$0].y * 0.4 + q[$0].y * 0.6) }
+            if moved < 0.015 && phoneStill { steadySince = steadySince ?? now } else { steadySince = nil }
+        } else {
+            quad = q
+            steadySince = nil
+        }
+        let held = steadySince.map { now.timeIntervalSince($0) } ?? 0
+        steady = held > 0.25
+        holdProgress = autoCapture ? min(1, held / Self.holdTime) : 0
+        if autoCapture && held >= Self.holdTime && now.timeIntervalSince(lastShot) > 3 { capture() }
+    }
+
+    func capture() {
+        guard state == .running, !capturing else { return }
+        capturing = true
+        lastShot = Date()
+        holdProgress = 0
+        let settings: AVCapturePhotoSettings
+        if photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+            settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+            pendingExtension = "heic"
+        } else {
+            settings = AVCapturePhotoSettings()
+            pendingExtension = "jpg"
+        }
+        if photoOutput.supportedFlashModes.contains(.off) { settings.flashMode = .off }
+        settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
+        settings.photoQualityPrioritization = .quality
+        withAnimation(.easeOut(duration: 0.1)) { flash = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { withAnimation(.easeIn(duration: 0.25)) { self.flash = false } }
+        sessionQueue.async { self.photoOutput.capturePhoto(with: settings, delegate: self) }
+    }
+}
+
+extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = CACurrentMediaTime()
+        guard now - lastAnalysis > 0.1, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lastAnalysis = now
+        let request = VNDetectDocumentSegmentationRequest()
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: visionOrientation, options: [:])
+        var found: [CGPoint]?
+        if (try? handler.perform([request])) != nil, let o = request.results?.first, o.confidence > 0.5 {
+            // Vision measures from the bottom left; the screen from the top left
+            let pts = [o.topLeft, o.topRight, o.bottomRight, o.bottomLeft].map { CGPoint(x: $0.x, y: 1 - $0.y) }
+            let area = Engine.polygonArea(pts)
+            if area > 0.12 && area < 0.98 { found = pts }
+        }
+        DispatchQueue.main.async { self.update(found) }
+    }
+}
+
+extension CameraController: AVCapturePhotoCaptureDelegate {
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let data = error == nil ? photo.fileDataRepresentation() : nil
+        DispatchQueue.main.async {
+            self.capturing = false
+            if let data = data { self.onPhoto?(data, self.pendingExtension) }
+        }
+    }
+}
+
+/// The live camera picture.
+final class PreviewUIView: UIView {
+    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+    var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    var angle: CGFloat = 90 { didSet { applyAngle() } }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        applyAngle()
+    }
+
+    private func applyAngle() {
+        if let c = previewLayer.connection, c.isVideoRotationAngleSupported(angle), c.videoRotationAngle != angle {
+            c.videoRotationAngle = angle
+        }
+    }
+}
+
+struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+    let angle: CGFloat
+
+    func makeUIView(context: Context) -> PreviewUIView {
+        let v = PreviewUIView()
+        v.backgroundColor = .black
+        v.previewLayer.session = session
+        v.previewLayer.videoGravity = .resizeAspect
+        v.angle = angle
+        return v
+    }
+
+    func updateUIView(_ v: PreviewUIView, context: Context) { v.angle = angle }
+}
+
+/// The camera screen: the live picture with the page outline, the level, and the shutter.
+struct CameraScreen: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var camera = CameraController()
+    @State private var showTips = false
+
+    private static let yellow = Color(red: 1, green: 0.84, blue: 0.04)
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                topBar
+                Spacer(minLength: 8)
+                viewfinder(in: CGSize(width: geo.size.width, height: max(100, geo.size.height - 230)))
+                Spacer(minLength: 8)
+                Text(hint)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(white: 0.85))
+                    .multilineTextAlignment(.center)
+                    .frame(minHeight: 40)
+                    .padding(.horizontal, 24)
+                bottomBar
+            }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .statusBarHidden()
+        .onAppear {
+            camera.autoCapture = model.autoCapture
+            camera.onPhoto = { data, ext in
+                if model.addPhoto(data: data, fileExtension: ext) { dismiss() }
+            }
+            camera.setInterfaceOrientation(currentOrientation())
+            camera.start()
+        }
+        .onDisappear { camera.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { camera.setInterfaceOrientation(currentOrientation()) }
+        }
+        .sheet(isPresented: $showTips) { tips }
+    }
+
+    private func currentOrientation() -> UIInterfaceOrientation {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.effectiveGeometry.interfaceOrientation ?? .portrait
+    }
+
+    // MARK: parts
+
+    private var topBar: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(.white.opacity(0.16)))
+            }
+            .accessibilityLabel("Close camera")
+            Spacer()
+            statusPill
+            Spacer()
+            Button {
+                model.autoCapture.toggle()
+                camera.autoCapture = model.autoCapture
+            } label: {
+                Text("AUTO")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(model.autoCapture ? .black : .white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Capsule().fill(model.autoCapture ? Self.yellow : .white.opacity(0.16)))
+            }
+            .accessibilityLabel(model.autoCapture ? "Automatic photo is on" : "Automatic photo is off")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder private var statusPill: some View {
+        let found = camera.quad != nil
+        HStack(spacing: 6) {
+            Image(systemName: found ? "checkmark" : "viewfinder").font(.footnote.weight(.bold))
+            Text(found ? (camera.steady ? "Page found · hold still" : "Page found") : "Looking for the page…")
+                .font(.footnote.weight(.semibold))
+        }
+        .foregroundStyle(found ? Color(red: 0.42, green: 0.92, blue: 0.54) : Color(white: 0.85))
+        .padding(.horizontal, 14)
+        .frame(height: 32)
+        .background(Capsule().fill(found ? Color.green.opacity(0.22) : Color.white.opacity(0.12)))
+        .animation(.easeInOut(duration: 0.2), value: found)
+    }
+
+    private func viewfinder(in space: CGSize) -> some View {
+        let aspect = camera.portrait ? CGSize(width: 3, height: 4) : CGSize(width: 4, height: 3)
+        let rect = fitRect(aspect, in: space, inset: 0)
+        return ZStack {
+            switch camera.state {
+            case .denied:
+                message("Clean Page needs the camera to photograph your drawings.", button: "Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            case .unavailable:
+                message("There is no camera here.", button: "Choose from Library") { openLibrary() }
+            default:
+                CameraPreview(session: camera.session, angle: camera.previewAngle)
+                outline
+                if camera.nearlyFlat { levelIndicator }
+                if camera.flash { Color.white }
+            }
+        }
+        .frame(width: rect.width, height: rect.height)
+        .clipped()
+        .frame(maxWidth: .infinity)
+    }
+
+    private var outline: some View {
+        Canvas { ctx, size in
+            guard let q = camera.quad, q.count == 4 else { return }
+            let pts = q.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+            var page = Path()
+            page.addLines(pts)
+            page.closeSubpath()
+            var shade = Path(CGRect(origin: .zero, size: size))
+            shade.addPath(page)
+            ctx.fill(shade, with: .color(.black.opacity(0.42)), style: FillStyle(eoFill: true))
+            ctx.fill(page, with: .color(Self.yellow.opacity(0.06)))
+            ctx.stroke(page, with: .color(Self.yellow), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+            for p in pts {
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(Self.yellow))
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(.linear(duration: 0.1), value: camera.quad)
+    }
+
+    /// A dot that rolls toward the low side; centred when the phone is flat above the page.
+    private var levelIndicator: some View {
+        let r: CGFloat = 26
+        let dx = min(max(camera.tilt.x * 220, -r), r), dy = min(max(camera.tilt.y * 220, -r), r)
+        return ZStack {
+            Circle().stroke(.white.opacity(0.85), lineWidth: 2).frame(width: 2 * r, height: 2 * r)
+            Circle().fill(camera.level ? Self.yellow : .white).frame(width: 14, height: 14).offset(x: dx, y: dy)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var bottomBar: some View {
+        HStack {
+            Button { openLibrary() } label: {
+                Group {
+                    if let t = model.items.first?.thumbnail {
+                        Image(uiImage: t).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "photo").font(.title3)
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .background(Color(white: 0.15))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.7), lineWidth: 2))
+            }
+            .accessibilityLabel("Choose from Library instead")
+            Spacer()
+            Button { camera.capture() } label: {
+                ZStack {
+                    Circle().stroke(.white, lineWidth: 5).frame(width: 80, height: 80)
+                    Circle()
+                        .trim(from: 0, to: camera.holdProgress)
+                        .stroke(Self.yellow, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 80, height: 80)
+                    Circle().fill(.white).frame(width: 64, height: 64).scaleEffect(camera.capturing ? 0.85 : 1)
+                }
+            }
+            .disabled(camera.state != .running || camera.capturing)
+            .accessibilityLabel("Take photo")
+            Spacer()
+            Button { showTips = true } label: {
+                Image(systemName: "lightbulb").font(.title3)
+                    .frame(width: 52, height: 52)
+                    .background(Circle().fill(.white.opacity(0.16)))
+            }
+            .accessibilityLabel("Photo tips")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
+        .padding(.top, 4)
+    }
+
+    private var hint: String {
+        switch camera.state {
+        case .denied, .unavailable: return ""
+        case .starting: return "Starting the camera…"
+        case .running: break
+        }
+        guard camera.quad != nil else { return "Fit the whole page in the frame." }
+        if camera.nearlyFlat && !camera.level { return "Page found. Tilt the phone until the dot is in the middle." }
+        if model.autoCapture { return camera.steady ? "Hold still. The photo is taken in a moment." : "Page found. Hold still, or tap the button." }
+        return "Page found. Tap the button when you're ready."
+    }
+
+    private func message(_ text: String, button: String, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 16) {
+            Text(text).multilineTextAlignment(.center).foregroundStyle(.white)
+            Button(button, action: action).buttonStyle(.borderedProminent)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(white: 0.1))
+    }
+
+    private func openLibrary() {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.showLibrary = true }
+    }
+
+    private var tips: some View {
+        NavigationStack {
+            List {
+                Label("Shoot in soft, even daylight, without flash.", systemImage: "sun.max")
+                Label("Hold the phone straight above the page. When the dot sits in the middle of the circle, the phone is level.", systemImage: "camera")
+                Label("Fit the whole page in the frame. The yellow outline shows the page Clean Page found.", systemImage: "viewfinder")
+                Label("Lay the page flat on a darker surface, so its edges stand out.", systemImage: "doc")
+                Label("With AUTO on, the photo is taken by itself once the page is found and you hold still.", systemImage: "timer")
+            }
+            .navigationTitle("Photo Tips")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { showTips = false } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

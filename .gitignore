@@ -41,3 +41,7 @@ obj/
 *.user
 .vs/
 desktop/out/
+
+# iPhone/iPad: generated from iOS/project.yml by XcodeGen
+iOS/CleanPage.xcodeproj/
+iOS/Info.plist
