@@ -28,5 +28,6 @@
     <!-- the before/after pictures for the welcome screen, shared with the Mac app -->
     <None Include="../../macOS/Resources/welcome-before.jpg" Link="Resources/welcome-before.jpg" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../macOS/Resources/welcome-after.jpg" Link="Resources/welcome-after.jpg" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../macOS/AppIcon.iconset/icon_256x256.png" Link="Resources/clean-page.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -155,7 +155,8 @@ public sealed class ProjectStore
             }
         }
         catch { }
-        return list.OrderBy(r => r.Created).ToList();
+        // oldest first; photos added together share a time to the second, so they keep their name order
+        return list.OrderBy(r => r.Created).ThenBy(r => r.Name, NaturalComparer.Instance).ToList();
     }
 
     public void Save(ProjectRecord record)
