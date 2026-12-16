@@ -1,11 +1,14 @@
 # Publishes a new version. Runs when a release is published on GitHub's Releases page
 # (with a new tag such as v1.2), or when a version tag is pushed.
 #
-# Attached to the release:
-#   Clean-Page.dmg  the app. This link always gives the newest version:
-#                   https://github.com/joaquindelcanto/clean-page/releases/latest/download/Clean-Page.dmg
-#   appcast.xml     what copies of Clean Page read to find out about updates (SUFeedURL in Info.plist).
-#                   It describes this version and carries its EdDSA signature.
+# Attached to the release (each link .../releases/latest/download/<name> always gives the newest):
+#   Clean-Page.dmg              the Mac app
+#   appcast.xml                 what Mac copies read to find out about updates (SUFeedURL in Info.plist).
+#                               It describes this version and carries its EdDSA signature.
+#   Clean-Page-Windows.zip      the Windows app ("Clean Page.exe" and its Read Me)
+#   Clean-Page-Ubuntu-amd64.deb the Ubuntu package
+#   latest.json                 what Windows and Ubuntu copies read to find out about updates; written last,
+#                               only when every platform's file is in place
 #
 # The app is signed with the owner's Developer ID certificate and notarized by Apple, so macOS opens it
 # without warnings (secrets MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD, APPLE_ID,
@@ -13,7 +16,7 @@
 # The update is signed with the SPARKLE_PRIVATE_KEY secret (set up once with "Set Up Updates.command").
 # The release notes shown in the app's update window come from the release text on GitHub,
 # or from the tag's message when the release does not exist yet.
-name: Release Mac app
+name: Release
 
 on:
   push:
@@ -38,7 +41,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Makes sure the release exists (with notes from the tag's message if it was not made on the Releases page),
+  # so the three platform builds below only add their files to it.
+  prepare:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Create the release if needed
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            git tag -l --format='%(contents)' "$TAG" | sed '/-----BEGIN PGP/,$d' > notes.md
+            if [ -z "$(tr -d '[:space:]' < notes.md)" ]; then echo "Improvements and fixes." > notes.md; fi
+            gh release create "$TAG" --title "Clean Page ${TAG#v}" --notes-file notes.md
+          fi
+
   release:
+    name: mac
+    needs: prepare
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 60   # Apple's notarization usually takes a few minutes, occasionally longer
     env:
@@ -227,3 +252,93 @@ jobs:
           name: build-log
           path: macOS/build/build-log.txt
           if-no-files-found: ignore
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          dotnet publish desktop/CleanPage.Windows/CleanPage.Windows.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:Version=$version -o out-win
+      - name: Check it cleans a photo
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('--process', 'out-test', 'macOS/Resources/welcome-before.jpg') -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0 -or -not (Test-Path "out-test/welcome-before.jpg")) { throw "the Windows app could not clean a photo" }
+      - name: Publish
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force zip | Out-Null
+          Copy-Item "out-win/Clean Page.exe" zip/
+          Copy-Item "desktop/windows/Read Me First.txt" zip/
+          Compress-Archive -Path zip/* -DestinationPath Clean-Page-Windows.zip -Force
+          gh release upload $env:TAG Clean-Page-Windows.zip --clobber
+
+  ubuntu:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the package
+        run: desktop/linux/build-deb.sh "${TAG#v}" amd64
+      - name: Check it installs and cleans a photo
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq "./desktop/out/clean-page_${TAG#v}_amd64.deb"
+          clean-page --process out-test macOS/Resources/welcome-before.jpg
+          test -s out-test/welcome-before.jpg
+      - name: Publish
+        run: |
+          cp "desktop/out/clean-page_${TAG#v}_amd64.deb" Clean-Page-Ubuntu-amd64.deb
+          gh release upload "$TAG" Clean-Page-Ubuntu-amd64.deb --clobber
+
+  # Tells Windows and Ubuntu copies about the new version, once all three platforms' files are up.
+  latest:
+    needs: [release, windows, ubuntu]
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Write latest.json
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          python3 - <<'PY'
+          import json, os
+          tag = os.environ["TAG"]
+          base = "https://github.com/joaquindelcanto/clean-page/releases/download/" + tag + "/"
+          json.dump({
+              "version": tag.lstrip("v"),
+              "notes": open("notes.md").read().strip(),
+              "page": "https://github.com/joaquindelcanto/clean-page/releases/tag/" + tag,
+              "downloads": {
+                  "windows": base + "Clean-Page-Windows.zip",
+                  "linux": base + "Clean-Page-Ubuntu-amd64.deb",
+                  "mac": base + "Clean-Page.dmg",
+              },
+          }, open("latest.json", "w"), indent=2)
+          PY
+          cat latest.json
+          gh release upload "$TAG" latest.json --clobber -R "$GITHUB_REPOSITORY"

@@ -61,20 +61,26 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
           if (-not (Test-Path "out-test/welcome-before.jpg")) { throw "no output" }
           if (-not (Test-Path "out-test/welcome-before 8 x 10 in.pdf")) { throw "no PDF" }
-      - name: Screenshot
+      - name: Screenshots
         if: ${{ inputs.screenshot }}
         shell: pwsh
         run: |
-          Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('macOS/Resources/welcome-before.jpg', 'macOS/Resources/welcome-after.jpg')
-          Start-Sleep -Seconds 20
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $small = New-Object System.Drawing.Bitmap $bmp, ([int]($b.Width * 0.75)), ([int]($b.Height * 0.75))
-          $ms = New-Object System.IO.MemoryStream
-          $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-          Write-Output "SCREENSHOT-BEGIN"
-          Write-Output ([Convert]::ToBase64String($ms.ToArray()))
-          Write-Output "SCREENSHOT-END"
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            Write-Output "SCREENSHOT-BEGIN $name"
+            Write-Output ([Convert]::ToBase64String($ms.ToArray()))
+            Write-Output "SCREENSHOT-END"
+          }
+          $app = Start-Process -FilePath "out-win/Clean Page.exe" -PassThru
+          Start-Sleep -Seconds 12
+          Shot "welcome"
+          Stop-Process -Id $app.Id
+          Start-Sleep -Seconds 2
+          Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('macOS/Resources/welcome-before.jpg', 'macOS/Resources/welcome-after.jpg')
+          Start-Sleep -Seconds 15
+          Shot "photos"

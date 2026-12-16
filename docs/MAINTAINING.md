@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 16, 2026 (Clean Page 1.1.1; signed releases and in-app updates tested end to end).
+Last updated: December 16, 2026 (Clean Page 1.1.1 for Mac; Windows and Ubuntu versions added, first released with the next version).
 
 ---
 
@@ -14,13 +14,13 @@ Last updated: December 16, 2026 (Clean Page 1.1.1; signed releases and in-app up
 |---|---|
 | Source code | GitHub, public: https://github.com/joaquindelcanto/clean-page |
 | Working copy | `~/Development/Projects/Claude/clean-page` on Joaquin's Mac (synced with GitHub Desktop) |
-| Releases (downloads for users) | https://github.com/joaquindelcanto/clean-page/releases (newest: `/releases/latest/download/Clean-Page.dmg`) |
+| Releases (downloads for users) | https://github.com/joaquindelcanto/clean-page/releases (newest: `/releases/latest/download/` followed by `Clean-Page.dmg`, `Clean-Page-Windows.zip` or `Clean-Page-Ubuntu-amd64.deb`) |
 | Automatic builds | GitHub Actions: https://github.com/joaquindelcanto/clean-page/actions |
 | Secrets used by the builds | Repository Settings > Secrets and variables > Actions |
 | Apple developer account | https://developer.apple.com/account (individual membership, Team ID `65X6425BY6`) |
 | Technical notes on the app itself | `docs/HANDOFF.md` (how the image processing and interface work, history of decisions) |
 
-Folders: `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and future iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
+Folders: `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and future iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
 
 ## 2. Building on your own Mac
 
@@ -32,14 +32,17 @@ Needs Xcode (free from the Mac App Store; open it once to accept its license).
 
 These everyday builds are signed "ad hoc" (no Apple certificate) and are for testing. Builds to give to other people come from GitHub (section 4).
 
+The Windows and Ubuntu versions are built only by GitHub (section 3); you don't need a Windows or Linux computer. A developer who wants to build them by hand needs the .NET 10 SDK: on Ubuntu, `desktop/linux/build-deb.sh 1.2 amd64` makes the package in `desktop/out/`; on Windows (with `clang` from the Visual Studio installer or LLVM), `dotnet publish desktop/CleanPage.Windows -c Release -r win-x64 --self-contained`.
+
 ## 3. Automatic builds (GitHub Actions)
 
-Two workflows in `.github/workflows/`:
+Three workflows in `.github/workflows/`:
 
-- **`build.yml`** builds the app on every push to `main` that changes the code. A red X on the Actions page means the code no longer builds; open the run to see why. It uses no secrets.
-- **`release.yml`** builds, signs, notarizes and publishes a version (section 4).
+- **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. It uses no secrets.
+- **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log. It uses no secrets.
+- **`release.yml`** builds, signs, notarizes and publishes a version for all three systems (section 4).
 
-Both run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon machines were often fully booked in December 2026. The app is built for both kinds of Mac either way. **GitHub expects to offer Intel machines until about August 2027:** before then, change `macos-15-intel` to `macos-15` (or a newer label) in both files. Builds cost nothing because the repository is public.
+The Mac jobs run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon machines were often fully booked in December 2026. The app is built for both kinds of Mac either way. **GitHub expects to offer Intel machines until about August 2027:** before then, change `macos-15-intel` to `macos-15` (or a newer label) in `build.yml` and `release.yml`. The Windows and Ubuntu jobs run on `windows-latest` and `ubuntu-24.04`. Builds cost nothing because the repository is public.
 
 ## 4. Publishing a new version
 
@@ -48,20 +51,22 @@ Both run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon ma
 3. **Choose a tag:** type a new version number starting with `v` and higher than the last one (e.g. `v1.2`), choose "Create new tag", target `main`.
 4. **Title:** `Clean Page 1.2`. **Description:** what's new, in plain language. This text is also shown in the app's update window (it may use Markdown such as `**bold**` and `- lists`).
 5. Click **Publish release**.
-6. GitHub's release build starts automatically and takes about 5 to 15 minutes (Apple's notarization is the slow part). Watch it on the Actions page. When it is done, `Clean-Page.dmg` and `appcast.xml` appear on the release.
-7. Within a day, everyone's Clean Page offers the update (or immediately with Clean Page > Check for Updates…).
+6. GitHub's release build starts automatically and takes about 5 to 15 minutes (Apple's notarization is the slow part). Watch it on the Actions page. When it is done, the release has `Clean-Page.dmg` and `appcast.xml` (Mac), `Clean-Page-Windows.zip`, `Clean-Page-Ubuntu-amd64.deb`, and `latest.json` (read by the Windows and Ubuntu apps). `latest.json` is added last, only if all three systems built, so no one is told about a version whose download is missing.
+7. Within a day, everyone's Clean Page on Mac offers the update (or immediately with Clean Page > Check for Updates…). Windows and Ubuntu copies show a notice with a Download button the next time they open.
 
 People who still have a "1.0 (1)" copy (the first .dmg, or a local test build from before December 15) have no updater: they need to download the newest version once from the link above. To check which copy you are running, see Clean Page > About Clean Page; local test builds in `macOS/build/` can be opened by Spotlight or the Dock by mistake.
 
-What the release build does, in order: checks the update key; imports the Developer ID certificate into a temporary keychain; builds the app with the version number from the tag; signs the app and its update framework with the Developer ID certificate; signs the disk image; sends it to Apple for notarization and waits; staples Apple's approval to the disk image and checks it the way a Mac would; signs the disk image with the update key; writes `appcast.xml`; uploads both files; deletes the temporary keychain. If any step fails, nothing is published, and the run's log says which secret or step to fix (see section 8).
+What the Mac part of the release build does, in order: checks the update key; imports the Developer ID certificate into a temporary keychain; builds the app with the version number from the tag; signs the app and its update framework with the Developer ID certificate; signs the disk image; sends it to Apple for notarization and waits; staples Apple's approval to the disk image and checks it the way a Mac would; signs the disk image with the update key; writes `appcast.xml`; uploads both files; deletes the temporary keychain. If any step fails, nothing is published for the Mac, and the run's log says which secret or step to fix (see section 8). Alongside it, a Windows machine builds "Clean Page.exe" (one file with its own copy of .NET), checks that it cleans a photo, and zips it with `desktop/windows/Read Me First.txt`; an Ubuntu machine builds the .deb with `desktop/linux/build-deb.sh`, installs it and checks it cleans a photo. The Windows and Ubuntu downloads are not signed (section 6.4).
 
-To rebuild an existing version (for example after fixing a secret): Actions > Release Mac app > Run workflow, and enter the tag (e.g. `v1.2`).
+To rebuild an existing version (for example after fixing a secret): Actions > Release > Run workflow, and enter the tag (e.g. `v1.2`).
 
 Version numbers: the name (1.2) comes from the tag; the build number, which the updater compares, is the number of commits, so it always goes up.
 
 ## 5. How in-app updates work
 
 Clean Page uses **Sparkle** (https://sparkle-project.org), version 2.11.0, set in `macOS/Sparkle.sh` together with the download's checksum. Once a day, and from Clean Page > Check for Updates…, the app reads `https://github.com/joaquindelcanto/clean-page/releases/latest/download/appcast.xml`. If it describes a newer build, the app shows the release notes and offers to install. It only installs a download whose signature matches the public key in `macOS/Info.plist` (`SUPublicEDKey`), and, because releases are now Apple-signed, Sparkle also expects later versions to be signed by the same Apple team.
+
+**Windows and Ubuntu** have no automatic installer. Each time it opens, the app reads `https://github.com/joaquindelcanto/clean-page/releases/latest/download/latest.json` (`desktop/CleanPage.Shared/Updates.cs`); if the version there is newer, a notice offers Download (opens the file's link in the browser) or Not Now (skips that version). It only opens links inside this GitHub repository. The person then installs the new file over the old one, and their photos and settings are kept.
 
 To move to a newer Sparkle: change `SPARKLE_VERSION` and `SPARKLE_SHA256` in `macOS/Sparkle.sh` (the checksum is listed with each Sparkle release on GitHub), build, and test an update before publishing.
 
@@ -103,7 +108,11 @@ None of these values are in the repository. GitHub secrets can be replaced but n
 | `APPLE_APP_PASSWORD` | An app-specific password, labelled "Clean Page on GitHub" | https://account.apple.com > Sign-In and Security > App-Specific Passwords. Can be revoked there at any time. **Changing your Apple ID password revokes it**: make a new one and replace the secret. |
 | `APPLE_TEAM_ID` | `65X6425BY6` | Not secret (it is inside every signed app); kept with the others for convenience. |
 
-### 6.4 Accounts
+### 6.4 Windows and Ubuntu
+
+No credentials. The Windows .exe is not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time (More info > Run anyway); `Read Me First.txt` explains this. Ways to remove the warning later: publish in the Microsoft Store (one-time developer registration fee; the Store signs the app), or buy a code-signing service such as Microsoft's Trusted Signing (monthly fee). Either would add a credential to this section. The Ubuntu .deb is not signed either, which is normal for a package downloaded from a website.
+
+### 6.5 Accounts
 
 - **GitHub account** (joaquindelcanto): whoever controls it can publish updates to everyone. Keep two-factor sign-in on. The Claude GitHub App has access to this repository only; remove it under GitHub Settings > Applications if no longer wanted.
 - **Apple ID / Apple Developer Program**: keep two-factor sign-in on.
@@ -128,6 +137,8 @@ To add or replace secrets: repository Settings > Secrets and variables > Actions
 | Before about August 2027 | Move both workflows off `macos-15-intel` (section 3). | Builds stop starting. |
 | Now and then | Update Sparkle (section 5) and the actions used in the workflows (`actions/checkout`, `actions/upload-artifact`). | Eventually, GitHub warnings or failing builds. |
 | After changing your Apple ID password | New app-specific password (6.3). | Notarization fails. |
+| Before November 2028 | Move the Windows and Ubuntu apps to the next long-term .NET (change `net10.0` in the three `desktop/*/*.csproj` files and `10.0.x` in `desktop.yml` and `release.yml`). .NET 10 gets security fixes until November 2028. | Builds keep working, but without security fixes. |
+| When GitHub announces it is retiring its Ubuntu 24.04 machines (likely 2027 or 2028) | Change `ubuntu-24.04` in `desktop.yml` and `release.yml` to a newer Ubuntu. | Builds stop starting. |
 
 When a release fails, the first red step in the run says what is wrong:
 - "Check the update key" fails: `SPARKLE_PRIVATE_KEY` is missing or doesn't match `Info.plist`.
@@ -138,5 +149,5 @@ When a release fails, the first red step in the run says what is wrong:
 ## 9. Other documentation
 
 - `docs/HANDOFF.md`: detailed technical notes on the app (image processing, interface, file formats, decisions and their reasons), kept up to date with every change.
-- `macOS/Read Me First.txt`: the instructions included in the .dmg for users.
+- `macOS/Read Me First.txt`, `desktop/windows/Read Me First.txt`, `desktop/linux/README.txt`: the instructions for users on each system.
 - The claude.ai project "Artwork Photo Cleanup" keeps copies of the handoff notes and the plan for the iPhone/iPad version.

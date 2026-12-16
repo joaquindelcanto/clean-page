@@ -39,8 +39,11 @@ public sealed class MainWindow : Window
         canvas = new ImageCanvas(Model);
         inspector = new Inspector(this);
         Title = "Clean Page";
-        Width = 1280; Height = 820;
-        MinWidth = 900; MinHeight = 560;
+        // Fit smaller screens (and scaled-up displays) instead of opening partly off screen.
+        var screen = SystemParameters.WorkArea;
+        Width = Math.Min(1280, screen.Width - 32); Height = Math.Min(820, screen.Height - 32);
+        MinWidth = Math.Min(900, Width); MinHeight = Math.Min(560, Height);
+        if (screen.Width < 1100 || screen.Height < 700) WindowState = WindowState.Maximized;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         try { Icon = new BitmapImage(new Uri("pack://application:,,,/Resources/clean-page.png")); } catch { }
         AllowDrop = true;
