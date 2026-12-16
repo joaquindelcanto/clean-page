@@ -92,7 +92,7 @@ jobs:
             UDID=$(xcrun simctl create "CP $DEVICE" "$DEVICE" "$RUNTIME" 2>/dev/null) || { say "no $DEVICE simulator"; continue; }
             say "booting $DEVICE"
             xcrun simctl boot "$UDID"; limit 600 xcrun simctl bootstatus "$UDID" -b >/dev/null || say "boot slow"
-            limit 120 xcrun simctl install "$UDID" "$APP" || { say "install failed"; continue; }
+            limit 600 xcrun simctl install "$UDID" "$APP" || limit 600 xcrun simctl install "$UDID" "$APP" || { say "install failed"; continue; }
             TAG=$(echo "$DEVICE" | tr -cd 'A-Za-z0-9')
             run "$UDID" "$TAG-welcome"
             limit 30 xcrun simctl terminate "$UDID" app.cleanpage.CleanPage >/dev/null 2>&1 || true
