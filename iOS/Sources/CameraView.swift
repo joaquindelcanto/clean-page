@@ -142,7 +142,9 @@ final class CameraController: NSObject, ObservableObject {
         if let old = quad, old.count == 4 {
             var moved: CGFloat = 0
             for i in 0..<4 { moved = max(moved, hypot(old[i].x - q[i].x, old[i].y - q[i].y)) }
-            quad = (0..<4).map { CGPoint(x: old[$0].x * 0.4 + q[$0].x * 0.6, y: old[$0].y * 0.4 + q[$0].y * 0.6) }
+            // small changes are mostly noise from the detector: follow them gently; real moves quickly
+            let a: CGFloat = moved < 0.004 ? 0 : (moved < 0.02 ? 0.3 : 0.7)
+            if a > 0 { quad = (0..<4).map { CGPoint(x: old[$0].x + (q[$0].x - old[$0].x) * a, y: old[$0].y + (q[$0].y - old[$0].y) * a) } }
             if moved < 0.015 && phoneStill { steadySince = steadySince ?? now } else { steadySince = nil }
         } else {
             quad = q
@@ -355,23 +357,7 @@ struct CameraScreen: View {
     }
 
     private var outline: some View {
-        Canvas { ctx, size in
-            guard let q = camera.quad, q.count == 4 else { return }
-            let pts = q.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
-            var page = Path()
-            page.addLines(pts)
-            page.closeSubpath()
-            var shade = Path(CGRect(origin: .zero, size: size))
-            shade.addPath(page)
-            ctx.fill(shade, with: .color(.black.opacity(0.42)), style: FillStyle(eoFill: true))
-            ctx.fill(page, with: .color(Self.yellow.opacity(0.06)))
-            ctx.stroke(page, with: .color(Self.yellow), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
-            for p in pts {
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(Self.yellow))
-            }
-        }
-        .allowsHitTesting(false)
-        .animation(.linear(duration: 0.1), value: camera.quad)
+        SmoothOutline(target: camera.quad, color: Self.yellow)
     }
 
     /// A dot that rolls toward the low side; centred when the phone is flat above the page.
@@ -473,5 +459,83 @@ struct CameraScreen: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// Glides the drawn outline toward each new detection at the screen's frame rate, and fades it in and out,
+/// so the ten-times-a-second detections look like one smooth movement.
+final class OutlineSmoother: NSObject, ObservableObject {
+    @Published private(set) var shown: [CGPoint]?
+    @Published private(set) var opacity: Double = 0
+    private var target: [CGPoint]?
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+
+    func setTarget(_ q: [CGPoint]?) {
+        target = q
+        if let q = q, shown == nil || opacity < 0.05 { shown = q }   // appear where the page is, then fade in
+        start()
+    }
+
+    private func start() {
+        guard link == nil else { return }
+        let l = CADisplayLink(target: self, selector: #selector(step(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+        last = CACurrentMediaTime()
+    }
+
+    func stop() { link?.invalidate(); link = nil }
+
+    @objc private func step(_ l: CADisplayLink) {
+        let now = l.timestamp
+        let dt = min(max(now - last, 0), 0.1)
+        last = now
+        let k = 1 - exp(-dt / 0.12)             // reaches the new outline in about a third of a second
+        var settled = true
+        if let t = target, let s = shown, s.count == 4, t.count == 4 {
+            var next = s
+            for i in 0..<4 {
+                next[i] = CGPoint(x: s[i].x + (t[i].x - s[i].x) * k, y: s[i].y + (t[i].y - s[i].y) * k)
+                if abs(t[i].x - next[i].x) + abs(t[i].y - next[i].y) > 0.0005 { settled = false }
+            }
+            shown = next
+        }
+        let goal: Double = target == nil ? 0 : 1
+        let fade = 1 - exp(-dt / 0.08)
+        opacity += (goal - opacity) * fade
+        if abs(goal - opacity) > 0.01 { settled = false } else { opacity = goal }
+        if settled { stop() }
+    }
+
+    deinit { link?.invalidate() }
+}
+
+private struct SmoothOutline: View {
+    let target: [CGPoint]?
+    let color: Color
+    @StateObject private var smoother = OutlineSmoother()
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard let q = smoother.shown, q.count == 4, smoother.opacity > 0.01 else { return }
+            ctx.opacity = smoother.opacity
+            let pts = q.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+            var page = Path()
+            page.addLines(pts)
+            page.closeSubpath()
+            var shade = Path(CGRect(origin: .zero, size: size))
+            shade.addPath(page)
+            ctx.fill(shade, with: .color(.black.opacity(0.42)), style: FillStyle(eoFill: true))
+            ctx.fill(page, with: .color(color.opacity(0.06)))
+            ctx.stroke(page, with: .color(color), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+            for p in pts {
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(color))
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear { smoother.setTarget(target) }
+        .onChange(of: target) { _, q in smoother.setTarget(q) }
+        .onDisappear { smoother.stop() }
     }
 }
