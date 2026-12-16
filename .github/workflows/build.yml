@@ -10,17 +10,20 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "GitHub machine to build on (macos-15-intel if Apple Silicon machines are busy)"
-        default: macos-15
+        description: "GitHub machine to build on (macos-15 for Apple Silicon)"
+        default: macos-15-intel
 
 # Read-only: this workflow can look at the code but cannot change the repository.
 # It never uses secrets, so it is safe for pull requests from other people.
 permissions:
   contents: read
 
+# Builds run on GitHub's Intel Macs by default: its Apple Silicon machines were often fully booked
+# (Dec 2026). The app is built for both kinds of Mac either way. Intel machines are expected to be
+# offered until about August 2027; switch the default back to macos-15 (or newer) before then.
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
