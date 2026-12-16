@@ -4,8 +4,8 @@ Turns phone photos of drawings on white paper into clean, share-ready images.
 It works entirely offline. Your photos never leave your computer.
 
 INSTALLING
-Double-click clean-page_<version>_amd64.deb and click Install in the App Center
-(or run: sudo apt install ./clean-page_<version>_amd64.deb).
+Double-click Clean-Page-Ubuntu-amd64.deb and click Install in the App Center
+(or run: sudo apt install ./Clean-Page-Ubuntu-amd64.deb).
 Then open Clean Page from your apps.
 Works on Ubuntu 24.04 LTS and newer.
 

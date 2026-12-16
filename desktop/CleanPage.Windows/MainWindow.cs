@@ -15,7 +15,7 @@ public sealed class MainWindow : Window
     public AppModel Model { get; }
     readonly ImageCanvas canvas;
     readonly Inspector inspector;
-    readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     readonly TextBlock countText = Text("", 12, true);
     readonly ContentControl body = new();
     readonly Grid workArea = new();
@@ -25,7 +25,9 @@ public sealed class MainWindow : Window
     readonly TextBlock overlayText = Text("", 14, true);
     readonly ProgressBar busy = new() { IsIndeterminate = true, Width = 160, Visibility = Visibility.Collapsed };
     readonly Dictionary<ViewMode, ToggleButton> viewButtons = new();
-    readonly StackPanel viewBar = new() { Orientation = Orientation.Horizontal };
+    readonly DockPanel sidebar;
+    readonly ScrollViewer inspectorScroll;
+    readonly WrapPanel viewBar = new() { Orientation = Orientation.Horizontal };   // wraps to two lines in a narrow window
     readonly TextBlock printLabel = Text("", 13, true);
     readonly StackPanel cornerBar;
     readonly Button zoomButton;
@@ -72,7 +74,7 @@ public sealed class MainWindow : Window
         listFooter.Children.Add(removeAll);
         countText.VerticalAlignment = VerticalAlignment.Center;
         listFooter.Children.Add(countText);
-        var sidebar = new DockPanel { Width = 270 };
+        sidebar = new DockPanel { Width = 270 };
         DockPanel.SetDock(listHeader, Dock.Top);
         DockPanel.SetDock(listFooter, Dock.Bottom);
         sidebar.Children.Add(listHeader);
@@ -84,7 +86,7 @@ public sealed class MainWindow : Window
         foreach (var mode in ViewModes.All)
         {
             var m = mode;
-            var b = new ToggleButton { Content = mode.Title(), Padding = new Thickness(12, 5, 12, 6), Margin = new Thickness(previous == null ? 0 : 2, 0, 0, 0) };
+            var b = new ToggleButton { Content = mode.Title(), Padding = new Thickness(12, 5, 12, 6), Margin = new Thickness(previous == null ? 0 : 2, 0, 0, 2) };
             b.Click += (_, _) => { Model.ViewMode = m; UpdateViewButtons(); };
             viewButtons[mode] = b;
             viewBar.Children.Add(b);
@@ -138,7 +140,7 @@ public sealed class MainWindow : Window
         previewColumn.Children.Add(previewArea);
 
         // ---- the adjustments ----
-        var inspectorScroll = new ScrollViewer { Content = inspector.Root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Width = 380 };
+        inspectorScroll = new ScrollViewer { Content = inspector.Root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Width = 380 };
         // a slider under the pointer shouldn't catch the mouse wheel while the column scrolls
         inspectorScroll.PreviewMouseWheel += (_, e) =>
         {
@@ -182,6 +184,14 @@ public sealed class MainWindow : Window
         RebuildList();
         OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
         Loaded += (_, _) => Model.CheckForUpdates(Program.Version, "windows");
+        // Narrow windows (small laptops, large text scaling): slimmer side columns leave room for the picture.
+        SizeChanged += (_, _) =>
+        {
+            bool narrow = ActualWidth < 1200;
+            sidebar.Width = narrow ? 220 : 270;
+            inspectorScroll.Width = narrow ? 340 : 380;
+            foreach (var b in viewButtons.Values) b.Padding = narrow ? new Thickness(8, 5, 8, 6) : new Thickness(12, 5, 12, 6);
+        };
     }
 
     static void Place(Grid g, UIElement e, int column)
@@ -314,7 +324,7 @@ public sealed class MainWindow : Window
             Background = Brushes.Transparent, BorderThickness = new Thickness(0),
         };
         remove.Click += (_, _) => Model.RequestRemove(item.Id);
-        var g = new Grid { Width = 230 };
+        var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
