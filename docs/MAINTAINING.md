@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 16, 2026 (Clean Page 1.1.1).
+Last updated: December 16, 2026 (Clean Page 1.1.1; signed releases and in-app updates tested end to end).
 
 ---
 
@@ -50,6 +50,8 @@ Both run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon ma
 5. Click **Publish release**.
 6. GitHub's release build starts automatically and takes about 5 to 15 minutes (Apple's notarization is the slow part). Watch it on the Actions page. When it is done, `Clean-Page.dmg` and `appcast.xml` appear on the release.
 7. Within a day, everyone's Clean Page offers the update (or immediately with Clean Page > Check for Updates…).
+
+People who still have a "1.0 (1)" copy (the first .dmg, or a local test build from before December 15) have no updater: they need to download the newest version once from the link above. To check which copy you are running, see Clean Page > About Clean Page; local test builds in `macOS/build/` can be opened by Spotlight or the Dock by mistake.
 
 What the release build does, in order: checks the update key; imports the Developer ID certificate into a temporary keychain; builds the app with the version number from the tag; signs the app and its update framework with the Developer ID certificate; signs the disk image; sends it to Apple for notarization and waits; staples Apple's approval to the disk image and checks it the way a Mac would; signs the disk image with the update key; writes `appcast.xml`; uploads both files; deletes the temporary keychain. If any step fails, nothing is published, and the run's log says which secret or step to fix (see section 8).
 

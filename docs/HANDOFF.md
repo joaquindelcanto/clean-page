@@ -2,7 +2,7 @@
 
 Read this first if you are picking up work on Clean Page in a new conversation. It is written for an AI assistant (or a developer) who has not seen the earlier conversations.
 
-Last updated: Dec 14, 2026.
+Last updated: Dec 16, 2026.
 
 ## 1. What this is
 
@@ -161,9 +161,9 @@ If you change the `CPAnalysis`, `CPTone` or `CPRect` structs, update the matchin
 
 Working, confirmed by the user on Nov 16: the app builds, runs and cleans photos ("working well so far").
 
-Everything up to and including zoom: built and running on the user's Mac (last confirmed build Dec 13, 06:43). Dec 14 changes (restructure, saved projects, removal confirmation): compiled successfully on GitHub (run 49411121820, macos-15-intel, both architectures); not yet tried by the user.
+Everything up to and including zoom: built and running on the user's Mac. Dec 14 changes (restructure, saved projects, removal confirmation): confirmed working by the user on Dec 15.
 
-GitHub (Dec 14): published by the user with GitHub Desktop and made public. Automatic builds and releases added (section 3); first run not yet seen. Planned next: in-app updates with Sparkle 2 (EdDSA-signed updates, appcast attached to releases, "Check for Updates…" menu). The user chose to stay unsigned (ad-hoc) for now; Sparkle works with ad-hoc signed apps plus EdDSA, but macOS treats each ad-hoc build as a new app, so any permissions are asked again after an update. Developer ID signing and notarization can be added to `release.yml` later.
+Releases (Dec 15): 1.1 published (ad hoc signed, first version with in-app updates; friends install it by hand). 1.1.1 published the same night: first release signed with the Developer ID certificate and notarized (`spctl`: "accepted, source=Notarized Developer ID"). Tested by the user: 1.1 updated itself to 1.1.1 through Check for Updates, and a fresh browser download of 1.1.1 opened with only macOS's ordinary "downloaded from the Internet" question, no Open Anyway step. Note: old "1.0 (1)" copies (local builds from before Dec 15, or the first .dmg) have no updater; anyone with one must download the newest version by hand once.
 
 Known issues:
 - The `School of Love` card photographed on a glossy wood table gets the wrong page outline from the built-in finder (table glare). Since Dec 12 its title is kept but more wood shows (before, part of the title was cut away with the wood). Workaround: Adjust Corners. How Apple's detector does on it in the app is unknown.
@@ -192,5 +192,6 @@ Known issues:
 - Nov 16 (later): user reported Song of My Kingdom clipped on the right with no margin, and a shadow streak in a corner. Reworked edge handling in the C core (two-pass junk, coverage-based run-off, frame paint-out, no extra inset on bleeding sides), made hand-placed corners exact, added the per-side margin checkboxes. Core re-tested on 15 samples; built and confirmed by the user. Then added the Transparent preview tab.
 - Dec 12: added the print size feature (width and height in inches, dpi readout, Print preview tab, print-size JPEG with dpi stored). New C function `cp_layout_fit`. Then, at the user's request, made the size per piece instead of shared. Added removing single photos and "Remove All". Added the print PDF option. Replaced the bare empty state with a welcome guide (Welcome.swift, Resources/ images, build script copies Resources/). The first welcome example showed the bottom-left of Heart Energies clipped and no margin; traced to rounded page corners. Added `refine_quad` (straight-side corner fitting), the colour safeguard and the keep-artwork-in-binding-strip rule for edge trims. All 15 test samples re-checked; welcome example regenerated with a moderate margin (0.12, the app default stays 0.20).
 - Dec 13: added zoom and pan to the preview and the corner editor, with full-resolution detail when zoomed in.
+- Dec 15: in-app updates (Sparkle), Apple Developer ID signing and notarization of releases, Intel build machines by default; releases 1.1 and 1.1.1. Dec 16: owner's maintenance guide `docs/MAINTAINING.md`.
 - Dec 14 (later): repository public on GitHub; added GitHub Actions workflows for automatic build checks and releases.
 - Dec 14: the user moved the folder to `~/Development/Projects/Claude/clean-page`, made it a git repository, and restructured it for several platforms (`Core/`, `Shared/`, `macOS/`, `docs/`, `tools/`). Added saved projects (Mac now; shared code ready for iPhone/iPad) and a confirmation before removing photos. Planning for the iPhone/iPad app is in the project doc `clean-page-mobile-plan`.
