@@ -16,9 +16,12 @@ struct CleanPageApp: App {
 }
 
 enum Theme {
-    /// A slightly deeper blue than the system one, so blue text stays easy to read on white.
-    static let accent = Color(red: 0.0, green: 0.384, blue: 0.82)
-    static let lightAccent = Color(red: 0.91, green: 0.933, blue: 0.973)
+    /// A slightly deeper blue than the system one, so blue text stays easy to read on white; Apple's Dark Mode blue in Dark Mode.
+    static let accent = Color(UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 1) : UIColor(red: 0.0, green: 0.384, blue: 0.82, alpha: 1) })
+    /// Background of light-blue buttons and chips.
+    static let lightAccent = Color(UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor(red: 0.12, green: 0.2, blue: 0.33, alpha: 1) : UIColor(red: 0.91, green: 0.933, blue: 0.973, alpha: 1) })
 }
 
 /// The iPhone gets a stack of screens; the iPad (full screen or a large window) gets a sidebar, the picture and

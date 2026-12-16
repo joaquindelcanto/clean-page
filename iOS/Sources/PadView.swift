@@ -126,7 +126,7 @@ private struct PadEditor: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
             HStack {
-                Text(model.viewMode == .print ? model.printShortLabel : "Pinch to zoom · double-tap to look closer")
+                Text(model.viewMode == .print ? model.printSummary : "Pinch to zoom · double-tap to look closer")
                 Spacer()
                 Text("Saved automatically")
             }

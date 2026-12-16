@@ -20,7 +20,7 @@ struct FramingControls: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
             HStack(spacing: 12) {
-                Text("Margin").frame(width: 70, alignment: .leading)
+                Text("Margin").fixedSize()
                 Slider(value: Binding(get: { item.settings.margin }, set: { v in model.update { $0.margin = v } }),
                        in: 0.02...0.40)
                     .accessibilityLabel("Margin")
@@ -37,6 +37,7 @@ struct FramingControls: View {
                     }
                 }
             }
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)     // four chips must fit on one line, even with large text
             .disabled(item.settings.keepPage)
         }
     }
@@ -57,7 +58,8 @@ struct SideChip: View {
             }
             .font(.subheadline.weight(on ? .semibold : .regular))
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 4)
             .foregroundStyle(on ? Theme.accent : Color.secondary)
             .frame(maxWidth: .infinity, minHeight: 36)
             .background(RoundedRectangle(cornerRadius: 10).fill(on ? Theme.lightAccent : Color.clear))
@@ -75,7 +77,7 @@ struct ColorControls: View {
     @ObservedObject var item: PhotoItem
 
     var body: some View {
-        VStack(spacing: 8) {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
             row("Paper whitening", value: Binding(get: { item.settings.whitening }, set: { v in model.update { $0.whitening = v } }), range: 0...1)
             row("Contrast", value: Binding(get: { item.settings.contrast }, set: { v in model.update { $0.contrast = v } }), range: 0.7...1.6)
             row("Vividness", value: Binding(get: { item.settings.vividness }, set: { v in model.update { $0.vividness = v } }), range: 0.5...2.0)
@@ -83,8 +85,8 @@ struct ColorControls: View {
     }
 
     private func row(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        HStack(spacing: 12) {
-            Text(title).frame(width: 96, alignment: .leading).lineLimit(2).minimumScaleFactor(0.85)
+        GridRow {
+            Text(title).fixedSize()
             Slider(value: value, in: range).accessibilityLabel(title)
         }
     }
@@ -98,7 +100,18 @@ struct PrintControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { sizeFields; Spacer(minLength: 8); sizesMenu }
+                VStack(alignment: .leading, spacing: 8) { HStack(spacing: 8) { sizeFields }; sizesMenu }
+            }
+            Text(model.printSummary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var sizeFields: some View {
                 TextField("Width", value: Binding(get: { item.settings.printWidth }, set: { v in model.update { $0.printWidth = v } }),
                           format: .number.precision(.fractionLength(0...2)))
                     .keyboardType(.decimalPad)
@@ -114,24 +127,20 @@ struct PrintControls: View {
                     .frame(width: 64)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Height in inches")
-                Text("in")
-                Spacer()
-                Menu("Sizes") {
-                    ForEach(Self.presets.indices, id: \.self) { i in
-                        let p = Self.presets[i]
-                        Button(PrintSpec.label(p.0, p.1, times: "×")) {
-                            model.update { $0.printWidth = p.0; $0.printHeight = p.1 }
-                        }
-                    }
+                Text("in").fixedSize()
+    }
+
+    /// Common sizes. Landscape artwork automatically gets the size sideways (10 × 8 for 8 × 10).
+    private var sizesMenu: some View {
+        Menu("Sizes") {
+            ForEach(Self.presets.indices, id: \.self) { i in
+                let p = Self.presets[i]
+                Button(PrintSpec.label(p.0, p.1, times: "×")) {
+                    model.update { $0.printWidth = p.0; $0.printHeight = p.1; $0.printMatchOrientation = true }
                 }
             }
-            Toggle("Turn to match the artwork", isOn: Binding(get: { item.settings.printMatchOrientation },
-                                                             set: { v in model.update { $0.printMatchOrientation = v } }))
-            Text(model.printSummary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
+        .fixedSize()
     }
 }
 
@@ -151,7 +160,7 @@ struct ZoomableImage: View {
 
     var body: some View {
         GeometryReader { geo in
-            let rect = fitRect(aspect, in: geo.size, inset: 12)
+            let rect = fitRect(aspect, in: geo.size, inset: 6)
             ZStack {
                 if let image = image {
                     Image(decorative: image, scale: 1)
@@ -210,7 +219,7 @@ struct ZoomableImage: View {
 
     /// Keep the picture covering the view when zoomed, centred when not, and tell the model.
     private func settle() {
-        let rect = fitRect(aspect, in: container, inset: 12)
+        let rect = fitRect(aspect, in: container, inset: 6)
         let maxX = max(0, (rect.width * scale - container.width) / 2)
         let maxY = max(0, (rect.height * scale - container.height) / 2)
         offset = CGSize(width: min(max(offset.width, -maxX), maxX), height: min(max(offset.height, -maxY), maxY))

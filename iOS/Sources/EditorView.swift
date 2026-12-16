@@ -21,7 +21,8 @@ enum EditTool: String, CaseIterable, Identifiable {
 private struct PhoneEditor: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var item: PhotoItem
-    @State private var tool: EditTool = .framing
+    @State private var tool: EditTool?             // the open panel; none, so the picture gets the most room
+    @State private var viewBeforePrint: ViewMode = .cleaned
     @State private var renaming = false
     @State private var newName = ""
 
@@ -29,41 +30,48 @@ private struct PhoneEditor: View {
         VStack(spacing: 0) {
             PreviewArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if model.viewMode == .print && !model.printShortLabel.isEmpty {
-                Text(model.printShortLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 4)
-            }
-            Picker("View", selection: $model.viewMode) {
-                ForEach(ViewMode.allCases) { Text($0.shortTitle).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
-
-            Group {
-                switch tool {
-                case .framing: FramingControls(item: item)
-                case .color: ColorControls(item: item)
-                case .print: PrintControls(item: item)
+            // the Print Size panel shows the print version itself, so no view switcher there
+            if tool != .print {
+                Picker("View", selection: $model.viewMode) {
+                    ForEach([ViewMode.cleaned, .instagram, .transparent, .original]) { Text($0.shortTitle).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .padding(.horizontal, 12)
+
+            if let tool = tool {
+                Group {
+                    switch tool {
+                    case .framing: FramingControls(item: item)
+                    case .color: ColorControls(item: item)
+                    case .print: PrintControls(item: item)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
 
             HStack(spacing: 0) {
-                toolButton("Framing", "square.dashed.inset.filled", selected: tool == .framing) { tool = .framing }
-                toolButton("Color", "slider.horizontal.3", selected: tool == .color) { tool = .color }
-                toolButton("Print Size", "printer", selected: tool == .print) { tool = .print }
+                toolButton("Framing", "square.dashed.inset.filled", selected: tool == .framing) { toggle(.framing) }
+                toolButton("Color", "slider.horizontal.3", selected: tool == .color) { toggle(.color) }
+                toolButton("Print Size", "printer", selected: tool == .print) { toggle(.print) }
                 toolButton("Corners", "perspective", selected: false) { model.showCorners = true }
                 toolButton("Rotate", "rotate.right", selected: false) { model.rotateSelected() }
             }
             .padding(.horizontal, 6)
             .padding(.top, 6)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        }
+        .animation(.easeInOut(duration: 0.2), value: tool)
+        .onAppear {
+            if model.viewMode == .print { model.viewMode = .cleaned }
+            if let t = model.requestedTool { model.requestedTool = nil; toggle(t) }
         }
         .background(Color(.systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
@@ -109,11 +117,25 @@ private struct PhoneEditor: View {
         }
     }
 
+    /// Opens a panel, or closes it when it is already open. Print Size shows the print version while open.
+    private func toggle(_ t: EditTool) {
+        let next: EditTool? = tool == t ? nil : t
+        if next == .print, tool != .print {
+            viewBeforePrint = model.viewMode == .print ? .cleaned : model.viewMode
+            model.viewMode = .print
+        } else if tool == .print, next != .print {
+            model.viewMode = viewBeforePrint
+        }
+        tool = next
+    }
+
     private func toolButton(_ title: String, _ symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 20))
                 Text(title).font(.caption2.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(selected ? Theme.accent : Color.secondary)

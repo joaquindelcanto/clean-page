@@ -111,6 +111,7 @@ final class AppModel: ObservableObject {
     @Published var showShare = false
     @Published var showGuide = false
     @Published var showCorners = false
+    @Published var requestedTool: EditTool?          // a panel the iPhone editor should open when it appears
 
     // What the Share sheet makes. Kept between launches.
     @Published var shareMain: Bool { didSet { UserDefaults.standard.set(shareMain, forKey: "shareMain") } }
@@ -151,7 +152,8 @@ final class AppModel: ObservableObject {
             switch d.string(forKey: "CPScreen") ?? "" {
             case "share": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showShare = true }
             case "corners": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showCorners = true }
-            case "print": self.viewMode = .print
+            case "print": self.requestedTool = .print
+            case "framing": self.requestedTool = .framing
             default: break
             }
         }
@@ -428,15 +430,9 @@ final class AppModel: ObservableObject {
         guard let item = selectedItem else { return "" }
         guard item.settings.printSpec.isValid else { return "Enter a width and height between 0.5 and 100 inches." }
         guard let info = printInfo else { return "Working out the resolution…" }
-        let size = PrintSpec.label(info.width, info.height, times: "×")
-        var text = "\(size) at \(Int(info.nativeDPI.rounded())) dpi, \(info.quality)."
+        var text = "\(Int(info.nativeDPI.rounded())) dpi: \(info.quality)."
         if info.nativeDPI > PrintSpec.maxDPI { text += " Saved at \(Int(PrintSpec.maxDPI)) dpi." }
         return text
-    }
-
-    var printShortLabel: String {
-        guard let info = printInfo else { return "" }
-        return PrintSpec.label(info.width, info.height, times: "×") + " · \(Int(info.nativeDPI.rounded())) dpi"
     }
 
     // MARK: sharing and saving
