@@ -170,7 +170,7 @@ To add or replace secrets: repository Settings > Secrets and variables > Actions
 | After changing your Apple ID password | New app-specific password (6.3). | Notarization fails. |
 | Before November 2028 | Move the Windows and Ubuntu apps to the next long-term .NET (change `net10.0` in the three `desktop/*/*.csproj` files and `10.0.x` in `desktop.yml` and `release.yml`). .NET 10 gets security fixes until November 2028. | Builds keep working, but without security fixes. |
 | At least every 90 days while friends are testing | Send a new TestFlight build (section 4a). | Testers can no longer open the app. |
-| Each spring (Apple usually announces it in the autumn before) | Apple raises the Xcode version needed for App Store Connect uploads. If TestFlight uploads fail with an SDK message, make sure `ios-release.yml` runs on a GitHub machine with the newest Xcode (change `macos-26-intel` to the newer label). | TestFlight uploads fail. |
+| Each spring (next: April 2027, Xcode 27 / iOS 27 SDK) | Apple raises the Xcode version needed for App Store Connect uploads. The iOS workflows use the newest non-beta Xcode on GitHub's machine (shown in the "Tools" step). If it is too old, switch `macos-26-intel` to a newer machine label in `ios.yml` and `ios-release.yml`. The upload log warns months ahead ("SDK version issue"). | TestFlight uploads fail. |
 | When GitHub announces it is retiring its Ubuntu 24.04 machines (likely 2027 or 2028) | Change `ubuntu-24.04` in `desktop.yml` and `release.yml` to a newer Ubuntu. | Builds stop starting. |
 
 When a release fails, the first red step in the run says what is wrong:

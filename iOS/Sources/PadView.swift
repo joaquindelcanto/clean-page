@@ -4,9 +4,23 @@ import SwiftUI
 struct PadRootView: View {
     @EnvironmentObject var model: AppModel
     @State private var showInspector = true
+    @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView {
+        GeometryReader { geo in
+            split
+                .onAppear { fit(geo.size.width) }
+                .onChange(of: geo.size.width) { _, w in fit(w) }
+        }
+    }
+
+    /// Portrait and narrow windows: the list folds away (its button brings it back) so the picture has room.
+    private func fit(_ width: CGFloat) {
+        columns = width < 1150 && !model.items.isEmpty ? .detailOnly : .all
+    }
+
+    private var split: some View {
+        NavigationSplitView(columnVisibility: $columns) {
             PadSidebar()
         } detail: {
             if model.items.isEmpty {
@@ -34,14 +48,21 @@ private struct PadSidebar: View {
             Section {
                 HStack(spacing: 8) {
                     Button { model.showCamera = true } label: {
-                        Label("Take Photo", systemImage: "camera").frame(maxWidth: .infinity, minHeight: 32)
+                        Label("Take Photo", systemImage: "camera")
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.accent))
                     }
-                    .buttonStyle(.borderedProminent)
                     Button { model.showLibrary = true } label: {
-                        Label("Library", systemImage: "photo").frame(maxWidth: .infinity, minHeight: 32)
+                        Label("Library", systemImage: "photo")
+                            .foregroundStyle(Theme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.lightAccent))
                     }
-                    .buttonStyle(.bordered)
                 }
+                .buttonStyle(.plain)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .font(.subheadline.weight(.semibold))
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
@@ -97,11 +118,13 @@ private struct PadEditor: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var item: PhotoItem
     @Binding var showInspector: Bool
+    @State private var width: CGFloat = 1000
 
     var body: some View {
         VStack(spacing: 0) {
             PreviewArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
             HStack {
                 Text(model.viewMode == .print ? model.printShortLabel : "Pinch to zoom · double-tap to look closer")
                 Spacer()
@@ -118,7 +141,7 @@ private struct PadEditor: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("View", selection: $model.viewMode) {
-                    ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
+                    ForEach(ViewMode.allCases) { Text(width < 640 ? $0.shortTitle : $0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 520)

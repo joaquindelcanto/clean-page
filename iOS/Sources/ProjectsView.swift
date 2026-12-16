@@ -157,18 +157,20 @@ struct AddPhotoBar: View {
             Button { model.showCamera = true } label: {
                 Label("Take Photo", systemImage: "camera")
                     .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(Capsule().fill(Theme.accent))
             }
-            .buttonStyle(.borderedProminent)
-            .layoutPriority(1)
             Button { model.showLibrary = true } label: {
                 Label("Library", systemImage: "photo")
                     .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Theme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(Capsule().fill(Theme.lightAccent))
             }
-            .buttonStyle(.bordered)
         }
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.plain)
+        .lineLimit(1)
         .padding(8)
         .background(.regularMaterial, in: Capsule())
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)

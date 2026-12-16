@@ -34,11 +34,13 @@ struct ShareView: View {
                             } label: {
                                 Label("Save to Photos", systemImage: "photo")
                                     .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1).minimumScaleFactor(0.8)
                                     .frame(maxWidth: .infinity, minHeight: 40)
                             }
                             Button { run { Presenter.saveToFiles($0) } } label: {
                                 Label("Save to Files", systemImage: "folder")
                                     .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1).minimumScaleFactor(0.8)
                                     .frame(maxWidth: .infinity, minHeight: 40)
                             }
                         }

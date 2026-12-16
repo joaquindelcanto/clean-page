@@ -32,15 +32,41 @@ struct FramingControls: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 ForEach(0..<4, id: \.self) { side in
-                    Toggle(["Left", "Right", "Top", "Bottom"][side],
-                           isOn: Binding(get: { model.marginOn(side) }, set: { model.setMargin(side, $0) }))
-                        .toggleStyle(.button)
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity)
+                    SideChip(title: ["Left", "Right", "Top", "Bottom"][side], on: model.marginOn(side)) {
+                        model.setMargin(side, !model.marginOn(side))
+                    }
                 }
             }
             .disabled(item.settings.keepPage)
         }
+    }
+}
+
+/// One of the four "Add margin on" switches: tinted with a check mark when on, outlined when off.
+struct SideChip: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                if on { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                Text(title)
+            }
+            .font(.subheadline.weight(on ? .semibold : .regular))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .foregroundStyle(on ? Theme.accent : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(RoundedRectangle(cornerRadius: 10).fill(on ? Theme.lightAccent : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Color.clear : Color(.systemGray4), lineWidth: 1))
+            .opacity(enabled ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(on ? "on" : "off")
     }
 }
 
