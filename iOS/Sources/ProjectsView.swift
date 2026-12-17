@@ -3,6 +3,7 @@ import SwiftUI
 /// iPhone: every saved page in a grid, with Take Photo and Library at the bottom.
 struct ProjectsView: View {
     @EnvironmentObject var model: AppModel
+    var zoom: Namespace.ID? = nil
     @State private var selecting = false
     @State private var picked = Set<UUID>()
     @State private var renaming: PhotoItem?
@@ -24,7 +25,7 @@ struct ProjectsView: View {
                 .accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(model.items) { item in
-                        ProjectCell(item: item, selecting: selecting, picked: picked.contains(item.id))
+                        ProjectCell(item: item, selecting: selecting, picked: picked.contains(item.id), zoom: zoom)
                             .onTapGesture { tap(item) }
                             .contextMenu {
                                 Button { startRename(item) } label: { Label("Rename", systemImage: "pencil") }
@@ -114,6 +115,7 @@ struct ProjectCell: View {
     @ObservedObject var item: PhotoItem
     let selecting: Bool
     let picked: Bool
+    var zoom: Namespace.ID? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -128,6 +130,7 @@ struct ProjectCell: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .zoomSource(id: item.id, in: zoom)
                     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                 if selecting {
                     Image(systemName: picked ? "checkmark.circle.fill" : "circle")

@@ -89,15 +89,37 @@ struct RootView: View {
 
 struct PhoneRootView: View {
     @EnvironmentObject var model: AppModel
+    @Namespace private var zoom
 
     var body: some View {
         NavigationStack {
             Group {
-                if model.items.isEmpty { WelcomeView(inSheet: false) } else { ProjectsView() }
+                if model.items.isEmpty { WelcomeView(inSheet: false) } else { ProjectsView(zoom: zoom) }
             }
-            .navigationDestination(item: $model.selection) { _ in
+            .navigationDestination(item: $model.selection) { id in
                 EditorView()
+                    .zoomTransition(id: id, in: zoom)
             }
+        }
+    }
+}
+
+extension View {
+    /// The page grows out of its place in the grid (iOS 18 and later; a plain slide before that).
+    @ViewBuilder func zoomTransition(id: UUID, in namespace: Namespace.ID) -> some View {
+        if #available(iOS 18.0, *) {
+            navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            self
+        }
+    }
+
+    /// Marks a grid cell as where `zoomTransition` starts and ends.
+    @ViewBuilder func zoomSource(id: UUID, in namespace: Namespace.ID?) -> some View {
+        if #available(iOS 18.0, *), let namespace {
+            matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
         }
     }
 }
