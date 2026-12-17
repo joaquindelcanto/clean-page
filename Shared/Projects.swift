@@ -152,8 +152,14 @@ final class ProjectStore {
         let fm = FileManager.default
         let base = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
             ?? fm.temporaryDirectory
-        root = base.appendingPathComponent("Clean Page", isDirectory: true).appendingPathComponent("Projects", isDirectory: true)
+        root = base.appendingPathComponent(Self.dataFolderName, isDirectory: true).appendingPathComponent("Projects", isDirectory: true)
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    /// "Clean Page", or "Clean Page Dev" for the Mac's development build (CleanPageDataFolder in its Info.plist),
+    /// so testing never touches the real pages.
+    static var dataFolderName: String {
+        Bundle.main.object(forInfoDictionaryKey: "CleanPageDataFolder") as? String ?? "Clean Page"
     }
 
     func folder(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }

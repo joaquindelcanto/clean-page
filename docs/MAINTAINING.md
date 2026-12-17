@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 17, 2026 (dashboard refreshed every 3 hours by a scheduled task; pre-filled release form from `docs/NEXT-RELEASE.md`; desktop apps keep their own copy of each photo).
+Last updated: December 17, 2026 (Clean Page Dev: the Mac development build, `mac-dev.yml`; dashboard refreshed every 3 hours; pre-filled release form; desktop apps keep their own copy of each photo).
 
 ---
 
@@ -45,6 +45,7 @@ Five workflows in `.github/workflows/`:
 - **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. It uses no secrets.
 - **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log. It uses no secrets.
 - **`release.yml`** builds, signs, notarizes and publishes a version for all three systems (section 4).
+- **`mac-dev.yml`** builds "Clean Page Dev", the development version of the Mac app, after every change to the Mac app or the shared engine on `main` (or by hand: Actions > Mac dev build > Run workflow). It is signed and notarized like a release, with the same secrets, and published to the rolling `dev` pre-release (section 4b). It never runs for pull requests.
 - **`ios.yml`** builds the iPhone/iPad app for Apple's simulator on every change to its code (or to `Core/` or `Shared/`). Started by hand (Actions > Build iPhone and iPad app > Run workflow, tick "screenshots") it also runs the app in iPhone 13 mini and 12.9-inch iPad Pro simulators and prints pictures of its screens into the log. It signs nothing and uses no secrets.
 - **`ios-release.yml`** builds the iPhone/iPad app, signs it and uploads it to TestFlight (section 4a).
 
@@ -82,6 +83,15 @@ Publishing a release (section 4) also builds the iPhone/iPad app with the same v
 How the upload signs the app: the workflow uses the App Store Connect API key (6.4). With Admin access, Xcode asks Apple for a cloud-managed distribution certificate and makes the App Store provisioning profile on the fly, so no certificate or profile is stored on GitHub or in the repository. Build numbers are the number of commits plus the workflow's run number (for example `152.3`), so they always go up.
 
 If the upload fails, the first red step says why: "Check the secrets" (a secret is missing: run the setup script), "Sign and upload to TestFlight" (the log shows Apple's reason: most often an agreement to accept in App Store Connect, a key without Admin access, a revoked key, or a version number lower than one already uploaded).
+
+## 4b. Trying changes first: Clean Page Dev
+
+"Clean Page Dev" is a second copy of the Mac app for trying changes before they are published. It installs beside the real Clean Page and never touches it: it has its own app ID (`app.cleanpage.CleanPage.dev`), its own pages (`~/Library/Application Support/Clean Page Dev`), settings, save folder (Pictures > Clean Page Dev) and an icon with an orange DEV band. `mac-dev.yml` builds it after each change to the Mac app or the shared engine and replaces the files of the `dev` pre-release on the Releases page (https://github.com/joaquindelcanto/clean-page/releases/tag/dev): `Clean-Page-Dev.dmg` and `appcast-dev.xml`. The dev app reads that feed and offers each new dev build like an update; its version reads like "1.4 dev", with the build number (the count of commits) in brackets.
+
+- **Install once:** download https://github.com/joaquindelcanto/clean-page/releases/download/dev/Clean-Page-Dev.dmg and drag Clean Page Dev to Applications.
+- **Real users are not affected:** the real app and the Windows and Ubuntu apps only read `releases/latest/...`, and GitHub never counts a pre-release as the latest release. The `dev` tag is moved to each new dev build; `release.yml` and `ios-release.yml` ignore it.
+- **Then publish** as in section 4 when the dev build looks right.
+- The version name comes from the first line of `docs/NEXT-RELEASE.md`.
 
 ## 5. How in-app updates work
 

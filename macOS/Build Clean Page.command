@@ -1,8 +1,11 @@
 #!/bin/bash
 # Builds the Mac app: Clean Page.app and Clean Page.dmg. Double-click to run. Needs Xcode.
 # Uses the shared engine in ../Core and ../Shared (also used by the iPhone/iPad app).
+# With CP_FLAVOR=dev it builds the development app instead, "Clean Page Dev" (mac-dev.yml): its own app ID,
+# pages, settings, save folder and update channel, and an icon marked DEV, so it installs beside the real one.
 cd "$(dirname "$0")" || exit 1
 APP="Clean Page"
+if [ "$CP_FLAVOR" = "dev" ]; then APP="Clean Page Dev"; fi
 BUILD="build"
 LOG="$BUILD/build-log.txt"
 mkdir -p "$BUILD"
@@ -73,9 +76,23 @@ plutil -replace CFBundleVersion -string "$CP_BUILD" "$BUNDLE/Contents/Info.plist
 if [ -n "$CP_VERSION" ]; then
     plutil -replace CFBundleShortVersionString -string "$CP_VERSION" "$BUNDLE/Contents/Info.plist" >>"$LOG" 2>&1 || say_fail
 fi
+if [ "$CP_FLAVOR" = "dev" ]; then
+    PL="$BUNDLE/Contents/Info.plist"
+    { plutil -replace CFBundleName -string "$APP" "$PL" \
+      && plutil -replace CFBundleDisplayName -string "$APP" "$PL" \
+      && plutil -replace CFBundleIdentifier -string "app.cleanpage.CleanPage.dev" "$PL" \
+      && plutil -replace CleanPageDataFolder -string "$APP" "$PL" \
+      && plutil -replace SUFeedURL -string "https://github.com/joaquindelcanto/clean-page/releases/download/dev/appcast-dev.xml" "$PL"; } >>"$LOG" 2>&1 || say_fail
+fi
 echo "Version ${CP_VERSION:-(from Info.plist)}, build $CP_BUILD" >>"$LOG"
 if [ -d Resources ]; then cp Resources/* "$BUNDLE/Contents/Resources/" 2>>"$LOG"; fi
-if iconutil -c icns AppIcon.iconset -o "$BUNDLE/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1; then :; else echo "icon step skipped" >>"$LOG"; fi
+ICONSET="AppIcon.iconset"
+if [ "$CP_FLAVOR" = "dev" ]; then
+    rm -rf "$BUILD/AppIconDev.iconset"
+    if xcrun swift dev-icon.swift AppIcon.iconset "$BUILD/AppIconDev.iconset" >>"$LOG" 2>&1; then ICONSET="$BUILD/AppIconDev.iconset"
+    else echo "DEV icon step failed; using the normal icon" >>"$LOG"; fi
+fi
+if iconutil -c icns "$ICONSET" -o "$BUNDLE/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1; then :; else echo "icon step skipped" >>"$LOG"; fi
 ditto "$SPARKLE/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework" >>"$LOG" 2>&1 || say_fail
 xattr -cr "$BUNDLE" >>"$LOG" 2>&1
 if [ -n "$SIGN_IDENTITY" ]; then

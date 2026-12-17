@@ -593,7 +593,7 @@ final class AppModel: ObservableObject {
     static var defaultSaveFolder: URL {
         let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
-        return pictures.appendingPathComponent("Clean Page", isDirectory: true)
+        return pictures.appendingPathComponent(ProjectStore.dataFolderName, isDirectory: true)   // "Clean Page Dev" for dev builds
     }
 
     /// Saves the chosen pictures into `folder`. `original` also saves a copy of the photo as it was taken, named

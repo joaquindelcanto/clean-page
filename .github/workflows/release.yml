@@ -44,6 +44,8 @@ jobs:
   # Makes sure the release exists (with notes from the tag's message if it was not made on the Releases page),
   # so the three platform builds below only add their files to it.
   prepare:
+    # only version tags (v1.4); the rolling "dev" pre-release of mac-dev.yml is never a release to publish
+    if: startsWith(inputs.tag || github.ref_name, 'v')
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ inputs.tag || github.ref_name }}

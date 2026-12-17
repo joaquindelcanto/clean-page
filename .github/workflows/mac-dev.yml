@@ -1,0 +1,229 @@
+# Builds "Clean Page Dev", the development version of the Mac app, so changes can be tried on the owner's Mac
+# before they are published (owner's request, Dec 17). It installs beside the real Clean Page, with its own pages,
+# settings and save folder (Pictures > Clean Page Dev) and an icon marked DEV, and updates itself from its own
+# channel: the rolling "dev" pre-release on GitHub, which holds Clean-Page-Dev.dmg and appcast-dev.xml.
+# The real app and everyone else's copies only read releases/latest, which never points at a pre-release.
+#
+# Runs after each change to the Mac app or the shared engine on main, and by hand (Actions > "Mac dev build" >
+# Run workflow). Signed and notarized like a release, with the same secrets; never runs for pull requests.
+name: Mac dev build
+
+on:
+  push:
+    branches: [main]
+    paths: ['Core/**', 'Shared/**', 'macOS/**', '.github/workflows/mac-dev.yml']
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub machine to build on"
+        default: macos-15-intel
+
+permissions:
+  contents: write
+
+# A newer change replaces a dev build that hasn't finished.
+concurrency:
+  group: mac-dev
+  cancel-in-progress: true
+
+jobs:
+  dev:
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CP_FLAVOR: dev
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # full history, to count commits for the build number and list the changes
+
+      - name: Work out the version
+        run: |
+          # the version being prepared (first line of docs/NEXT-RELEASE.md after its comment), plus "dev"
+          NEXT="$(sed '/<!--/,/-->/d' docs/NEXT-RELEASE.md | grep -m1 -E '^[0-9]' | tr -d '[:space:]')"
+          echo "CP_VERSION=${NEXT:-dev} dev" >> "$GITHUB_ENV"
+          echo "CP_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+          echo "Clean Page Dev ${NEXT:-dev} dev, build $(git rev-list --count HEAD)"
+
+      - name: Check the update key
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          PUB="$(plutil -extract SUPublicEDKey raw macOS/Info.plist)"
+          if [ "$PUB" = "SET-UP-UPDATES-FIRST" ]; then
+            echo "::error::Updates are not set up yet: run macOS/Set Up Updates.command first."; exit 1
+          fi
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "::error::The SPARKLE_PRIVATE_KEY secret is missing."; exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography
+          # The secret must belong to the public key in Info.plist, or no copy could ever install this update.
+          PUB="$PUB" "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import base64, os, sys
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from cryptography.hazmat.primitives import serialization
+          raw = base64.b64decode(os.environ["SPARKLE_PRIVATE_KEY"].strip())
+          if len(raw) == 32:
+              pub = Ed25519PrivateKey.from_private_bytes(raw).public_key().public_bytes(
+                  serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+          elif len(raw) == 96:
+              pub = raw[64:]
+          else:
+              sys.exit("::error::SPARKLE_PRIVATE_KEY is not a Sparkle key.")
+          if base64.b64encode(pub).decode() != os.environ["PUB"]:
+              sys.exit("::error::SPARKLE_PRIVATE_KEY does not match SUPublicEDKey in macOS/Info.plist.")
+          print("The update key matches Info.plist.")
+          PY
+
+      - name: Import the Developer ID certificate
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The $name secret is missing: run macOS/Set Up Apple Signing.command first."; exit 1
+            fi
+          done
+          # A keychain that exists only for this run, with a random password; deleted at the end.
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          ( umask 077; printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12" )
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign \
+            || { rm -f "$RUNNER_TEMP/cert.p12"; echo "::error::The certificate could not be imported. Is MACOS_CERTIFICATE_PASSWORD right?"; exit 1; }
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # Apple's intermediate certificate for Developer ID, so the signature's chain is complete.
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer \
+            && security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN" >/dev/null 2>&1 || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -o '"Developer ID Application: [^"]*"' | head -n 1 | tr -d '"')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::MACOS_CERTIFICATE_P12 does not contain a valid Developer ID Application certificate with its private key."; exit 1
+          fi
+          case "$IDENTITY" in
+            *"($APPLE_TEAM_ID)") ;;
+            *) echo "::error::The certificate ($IDENTITY) is not for team APPLE_TEAM_ID."; exit 1 ;;
+          esac
+          echo "Signing as: $IDENTITY"
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          # Check the notarization login now rather than after the build.
+          xcrun notarytool history --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" >/dev/null \
+            || { echo "::error::Apple did not accept APPLE_ID / APPLE_APP_PASSWORD / APPLE_TEAM_ID for notarization."; exit 1; }
+
+      - name: Build
+        run: bash "macOS/Build Clean Page.command"
+
+      - name: Notarize with Apple
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cp "macOS/Clean Page Dev.dmg" Clean-Page-Dev.dmg
+          codesign --force --sign "$SIGN_IDENTITY" --timestamp Clean-Page-Dev.dmg
+          xcrun notarytool submit Clean-Page-Dev.dmg --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait --output-format json > notary.json || true
+          cat notary.json; echo
+          STATUS="$(python3 -c "import json;print(json.load(open('notary.json')).get('status',''))" 2>/dev/null)"
+          if [ "$STATUS" != "Accepted" ]; then
+            ID="$(python3 -c "import json;print(json.load(open('notary.json')).get('id',''))" 2>/dev/null)"
+            [ -n "$ID" ] && xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            echo "::error::Apple did not accept the app for notarization (status: ${STATUS:-unknown}). The log above says why."; exit 1
+          fi
+          xcrun stapler staple Clean-Page-Dev.dmg
+          xcrun stapler validate Clean-Page-Dev.dmg
+          MOUNT="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" Clean-Page-Dev.dmg >/dev/null
+          spctl --assess --type execute -vv "$MOUNT/Clean Page Dev.app"
+          plutil -extract CFBundleIdentifier raw "$MOUNT/Clean Page Dev.app/Contents/Info.plist"
+          hdiutil detach "$MOUNT" >/dev/null
+
+      - name: Sign the update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          . macOS/Sparkle.sh
+          SIG="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "macOS/$SPARKLE/bin/sign_update" -p --ed-key-file - Clean-Page-Dev.dmg)"
+          [ -n "$SIG" ] || { echo "::error::Signing the update failed."; exit 1; }
+          echo "SIG=$SIG" >> "$GITHUB_ENV"
+          echo "LENGTH=$(stat -f%z Clean-Page-Dev.dmg)" >> "$GITHUB_ENV"
+
+      - name: What's in this build
+        run: |
+          # changes to the Mac app and shared code since the last published version
+          LAST="$(git tag -l 'v*' --sort=-v:refname | head -n 1)"
+          {
+            echo "Development build $CP_BUILD, for trying changes before they are published. Changes since ${LAST:-the start}:"
+            echo
+            git log --no-merges --format='- %s' ${LAST:+$LAST..}HEAD -- Core Shared macOS | head -n 40
+          } > notes.md
+          cat notes.md
+
+      - name: Write appcast-dev.xml
+        run: |
+          python3 - <<'PY'
+          import os, html, email.utils
+          e = os.environ
+          repo = "https://github.com/joaquindelcanto/clean-page"
+          notes = open("notes.md").read().replace("]]>", "]] >")
+          xml = f'''<?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>Clean Page Dev</title>
+              <link>{repo}</link>
+              <item>
+                <title>{html.escape(e["CP_VERSION"])} ({e["CP_BUILD"]})</title>
+                <pubDate>{email.utils.formatdate(usegmt=True)}</pubDate>
+                <sparkle:version>{e["CP_BUILD"]}</sparkle:version>
+                <sparkle:shortVersionString>{html.escape(e["CP_VERSION"])}</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+                <description sparkle:format="markdown"><![CDATA[{notes}]]></description>
+                <enclosure url="{repo}/releases/download/dev/Clean-Page-Dev.dmg"
+                           length="{e["LENGTH"]}" type="application/octet-stream"
+                           sparkle:edSignature="{e["SIG"]}"/>
+              </item>
+            </channel>
+          </rss>
+          '''
+          open("appcast-dev.xml", "w").write("\n".join(l[10:] if l.startswith(" " * 10) else l for l in xml.splitlines()) + "\n")
+          PY
+          cat appcast-dev.xml
+
+      - name: Publish to the dev pre-release
+        run: |
+          # the "dev" tag follows the newest dev build; the release on it is a pre-release, never "latest"
+          git tag -f dev HEAD
+          git push -f origin refs/tags/dev
+          if gh release view dev >/dev/null 2>&1; then
+            gh release edit dev --prerelease --latest=false --title "Clean Page Dev $CP_VERSION ($CP_BUILD)" --notes-file notes.md
+          else
+            gh release create dev --prerelease --latest=false --title "Clean Page Dev $CP_VERSION ($CP_BUILD)" --notes-file notes.md
+          fi
+          # the disk image first, then the feed that points at it
+          gh release upload dev Clean-Page-Dev.dmg --clobber
+          gh release upload dev appcast-dev.xml --clobber
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          if [ -n "$KEYCHAIN" ]; then security delete-keychain "$KEYCHAIN" || true; fi
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: macOS/build/build-log.txt
+          if-no-files-found: ignore
+

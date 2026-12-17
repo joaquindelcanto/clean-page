@@ -37,6 +37,8 @@ env:
 
 jobs:
   testflight:
+    # not for the Mac's rolling "dev" pre-release (mac-dev.yml)
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 60
     env:

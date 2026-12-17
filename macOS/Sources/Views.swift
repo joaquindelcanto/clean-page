@@ -442,7 +442,7 @@ struct Inspector: View {
     }
 
     private var destinationNote: String {
-        if saveFolderPath.isEmpty { return "Saved in Pictures › Clean Page." }
+        if saveFolderPath.isEmpty { return "Saved in Pictures › " + ProjectStore.dataFolderName + "." }
         return "Saved in “" + saveFolder.lastPathComponent + "”."
     }
 
