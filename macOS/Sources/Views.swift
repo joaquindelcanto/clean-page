@@ -521,6 +521,38 @@ struct AdjustmentsPanel: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            Text("About the Piece").font(.headline).padding(.top, 6)
+            TextField("Date or year made", text: $item.details.dateMade)
+                .textFieldStyle(.roundedBorder)
+                .help("Free text, for example 2019 or March 2024")
+            HStack(spacing: 4) {
+                TextField("Media", text: $item.details.media)
+                    .textFieldStyle(.roundedBorder)
+                    .help("For example colored pencil on paper")
+                let used = model.usedMedia.filter { $0.caseInsensitiveCompare(item.details.media) != .orderedSame }
+                if !used.isEmpty {
+                    Menu {
+                        ForEach(used, id: \.self) { m in Button(m) { item.details.media = m } }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Media you've used before")
+                }
+            }
+            TextField("Description", text: $item.details.about, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...8)
+            TextField("Notes", text: $item.details.notes, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...6)
+            Text("The name, date, media and description are added to the saved pictures. Notes stay in Clean Page.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             Text("Framing").font(.headline).padding(.top, 6)
             Picker("Framing", selection: $item.settings.keepPage) {
                 Text("Center artwork").tag(false)

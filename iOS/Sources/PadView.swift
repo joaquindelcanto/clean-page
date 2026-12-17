@@ -40,8 +40,7 @@ struct PadRootView: View {
 
 private struct PadSidebar: View {
     @EnvironmentObject var model: AppModel
-    @State private var renaming: PhotoItem?
-    @State private var newName = ""
+    @State private var detailsFor: PhotoItem?
 
     var body: some View {
         List(selection: $model.selection) {
@@ -72,7 +71,7 @@ private struct PadSidebar: View {
                     PadRow(item: item)
                         .tag(item.id)
                         .contextMenu {
-                            Button { newName = item.name; renaming = item } label: { Label("Rename", systemImage: "pencil") }
+                            Button { detailsFor = item } label: { Label("Name and Details…", systemImage: "pencil") }
                             Button(role: .destructive) { model.requestRemove([item.id]) } label: { Label("Remove", systemImage: "trash") }
                         }
                 }
@@ -85,10 +84,8 @@ private struct PadSidebar: View {
                     .accessibilityLabel("How to use Clean Page")
             }
         }
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Save") { if let item = renaming { model.rename(item, to: newName) }; renaming = nil }
-            Button("Cancel", role: .cancel) { renaming = nil }
+        .sheet(item: $detailsFor) { item in
+            PageDetailsView(item: item).environmentObject(model)
         }
     }
 }
@@ -180,6 +177,25 @@ private struct PadInspector: View {
         Form {
             Section("Name") {
                 TextField("Name for the saved pictures", text: $item.name)
+            }
+            Section {
+                TextField("Date or year made", text: $item.details.dateMade)
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Media", text: $item.details.media)
+                    MediaSuggestions(typed: item.details.media, used: model.usedMedia) { item.details.media = $0 }
+                }
+                TextField("Description", text: $item.details.about, axis: .vertical)
+                    .lineLimit(2...8)
+            } header: {
+                Text("About the piece")
+            }
+            Section {
+                TextField("Notes", text: $item.details.notes, axis: .vertical)
+                    .lineLimit(2...8)
+            } header: {
+                Text("Notes")
+            } footer: {
+                Text("Name, date, media and description are added to the pictures you save and share. Notes stay in Clean Page.")
             }
             Section("Framing") {
                 FramingControls(item: item)

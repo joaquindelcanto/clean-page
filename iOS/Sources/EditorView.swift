@@ -23,8 +23,7 @@ private struct PhoneEditor: View {
     @ObservedObject var item: PhotoItem
     @State private var tool: EditTool?             // the open panel; none, so the picture gets the most room
     @State private var viewBeforePrint: ViewMode = .cleaned
-    @State private var renaming = false
-    @State private var newName = ""
+    @State private var showDetails = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -101,7 +100,7 @@ private struct PhoneEditor: View {
             }
             ToolbarItem(placement: .principal) {
                 Menu {
-                    Button { newName = item.name; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+                    Button { showDetails = true } label: { Label("Name and Details…", systemImage: "pencil") }
                     Button { model.resetSettings() } label: { Label("Reset Adjustments", systemImage: "arrow.counterclockwise") }
                     if model.items.count > 1 {
                         Button { model.applyToAll() } label: { Label("Use These Settings for All Pages", systemImage: "square.on.square") }
@@ -131,12 +130,8 @@ private struct PhoneEditor: View {
         .fullScreenCover(isPresented: $model.showCorners) {
             CornersView().environmentObject(model)
         }
-        .alert("Rename", isPresented: $renaming) {
-            TextField("Name", text: $newName)
-            Button("Save") { model.rename(item, to: newName) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This name is used for the pictures you save and share.")
+        .sheet(isPresented: $showDetails) {
+            PageDetailsView(item: item).environmentObject(model)
         }
     }
 

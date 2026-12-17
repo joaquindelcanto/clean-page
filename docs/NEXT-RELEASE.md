@@ -6,3 +6,4 @@ new-release form already filled in. After a release is published, set the next v
 -->
 1.4
 
+**Page details.** Besides its name, each photo can now have the date or year it was made, its media (with media you've used before offered as you type), a description and private notes. The name, date, media and description are written into the pictures you save, so Photos, Lightroom and other apps can show them. Notes stay in Clean Page.

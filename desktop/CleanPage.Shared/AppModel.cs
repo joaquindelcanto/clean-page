@@ -18,6 +18,8 @@ public sealed class PhotoItem
     PhotoSettings settings = new();
 
     public string Name { get => name; set { if (name != value) { name = value; Changed(); } } }
+    PageDetails details = new();
+    public PageDetails Details { get => details; set { if (details != value) { details = value; Changed(); } } }   // date, media, description, notes
     public int Rotation { get => rotation; set { rotation = value; Changed(); } }          // quarter turns clockwise
     public float[]? Quad { get => quad; set { quad = value; Changed(); } }                // null = find the page automatically
     public PhotoSettings Settings { get => settings; set { if (!settings.Equals(value)) { settings = value; Changed(); } } }
@@ -40,7 +42,7 @@ public sealed class PhotoItem
     /// Reopens a saved project.
     public PhotoItem(ProjectRecord r, string folder)
     {
-        Id = r.Id; Created = r.Created; name = r.Name;
+        Id = r.Id; Created = r.Created; name = r.Name; details = r.Details;
         OriginalFileName = r.OriginalFileName ?? "";
         Path = System.IO.Path.Combine(folder, OriginalFileName);
         SourcePath = r.SourcePath;
@@ -50,7 +52,7 @@ public sealed class PhotoItem
 
     public ProjectRecord Record => new()
     {
-        Id = Id, Created = Created, Name = Name, Rotation = Rotation, Quad = Quad, Settings = Settings,
+        Id = Id, Created = Created, Name = Name, Details = Details, Rotation = Rotation, Quad = Quad, Settings = Settings,
         SourcePath = SourcePath, OriginalFileName = OriginalFileName,
     };
 
@@ -479,6 +481,17 @@ public sealed class AppModel
         Notify(Change.Rows);
     }
 
+    /// Changes the selected photo's details (date, media, description, notes).
+    public void UpdateDetails(Func<PageDetails, PageDetails> change)
+    {
+        if (SelectedItem is not { } item) return;
+        item.Details = change(item.Details);
+    }
+
+    /// Media already used on other photos, most used first, for suggestions while typing.
+    public List<string> UsedMedia => Items.Select(i => i.Details.Media.Trim()).Where(m => m.Length > 0)
+        .GroupBy(m => m, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Select(g => g.First()).ToList();
+
     // MARK: rotation
 
     /// Turn the selected photo a quarter turn counter-clockwise (left), like Photos.
@@ -645,7 +658,7 @@ public sealed class AppModel
         string folder = SaveFolder;
         var current = Session;
         var currentID = sessionItem;
-        var jobs = targets.Select(i => (Item: i, i.Path, i.Quad, i.Settings, i.Rotation, i.Name)).ToList();
+        var jobs = targets.Select(i => (Item: i, i.Path, i.Quad, i.Settings, i.Rotation, i.Name, i.Details)).ToList();
         work.Add(() =>
         {
             int done = 0, failed = 0;
@@ -664,7 +677,8 @@ public sealed class AppModel
                 {
                     s ??= PageSession.Open(Codec, job.Path, job.Quad, job.Rotation);
                     if (s != null && Engine.Export(Codec, s, job.Settings, job.Path, name, folder, instagram, png,
-                                                   wantPrint && job.Settings.PrintSpec.IsValid ? job.Settings.PrintSpec : null, wantPDF, original) is { } files)
+                                                   wantPrint && job.Settings.PrintSpec.IsValid ? job.Settings.PrintSpec : null, wantPDF, original,
+                                                   job.Details, job.Name) is { } files)
                     {
                         ok = true;
                         lastFolder = System.IO.Path.GetDirectoryName(files[0]);

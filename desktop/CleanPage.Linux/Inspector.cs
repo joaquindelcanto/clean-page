@@ -15,6 +15,11 @@ public sealed class Inspector
 
     readonly Box photoBox;
     readonly Adw.EntryRow nameRow = Adw.EntryRow.New();
+    // details: date or year made, media (typed, or picked from media used before), description, notes
+    readonly Adw.EntryRow dateRow = Adw.EntryRow.New(), mediaRow = Adw.EntryRow.New();
+    readonly MenuButton mediaPick = MenuButton.New();
+    readonly Popover mediaPopover = Popover.New();
+    readonly TextView aboutView = TextView.New(), notesView = TextView.New();
     readonly ToggleButton centerButton = ToggleButton.NewWithLabel("Center artwork");
     readonly ToggleButton keepButton = ToggleButton.NewWithLabel("Keep page");
     readonly Adw.PreferencesRow framingRow = Adw.PreferencesRow.New();
@@ -44,6 +49,26 @@ public sealed class Inspector
         nameRow.SetTitle("Name for the saved files");
         nameRow.OnChanged += (_, _) => { if (!syncing) Model.Rename(nameRow.GetText()); };
         nameGroup.Add(nameRow);
+
+        // About the piece
+        var aboutGroup = Adw.PreferencesGroup.New();
+        aboutGroup.SetTitle("About the Piece");
+        aboutGroup.SetDescription("The name, date, media and description are added to the saved pictures. Notes stay in Clean Page.");
+        dateRow.SetTitle("Date or year made");
+        dateRow.OnChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { DateMade = dateRow.GetText() }); };
+        mediaRow.SetTitle("Media");
+        mediaRow.OnChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { Media = mediaRow.GetText() }); };
+        mediaPick.SetIconName("pan-down-symbolic");
+        mediaPick.AddCssClass("flat");
+        mediaPick.Valign = Align.Center;
+        mediaPick.TooltipText = "Media you've used before";
+        mediaPick.SetPopover(mediaPopover);
+        mediaPopover.OnShow += (_, _) => FillMediaPopover();
+        mediaRow.AddSuffix(mediaPick);
+        aboutGroup.Add(dateRow);
+        aboutGroup.Add(mediaRow);
+        aboutGroup.Add(TextArea("Description", aboutView, t => Model.UpdateDetails(d => d with { About = t })));
+        aboutGroup.Add(TextArea("Notes", notesView, t => Model.UpdateDetails(d => d with { Notes = t })));
 
         // Framing
         var framingGroup = Adw.PreferencesGroup.New();
@@ -134,7 +159,7 @@ public sealed class Inspector
         applyAll.TooltipText = "Use these settings for every photo in the list";
         var settingsButtons = HBox(8, reset, applyAll);
 
-        photoBox = VBox(18, nameGroup, framingGroup, colorGroup, printGroup, settingsButtons);
+        photoBox = VBox(18, nameGroup, aboutGroup, framingGroup, colorGroup, printGroup, settingsButtons);
 
         // Save
         var saveGroup = Adw.PreferencesGroup.New();
@@ -191,6 +216,42 @@ public sealed class Inspector
         AddActions(all);
     }
 
+    /// A labelled box for several lines of text (description, notes).
+    Widget TextArea(string title, TextView view, Action<string> changed)
+    {
+        view.WrapMode = WrapMode.WordChar;
+        view.TopMargin = 6; view.BottomMargin = 6; view.LeftMargin = 8; view.RightMargin = 8;
+        view.GetBuffer().OnChanged += (_, _) => { if (!syncing) changed(view.GetBuffer().Text ?? ""); };
+        var scroll = ScrolledWindow.New();
+        scroll.SetChild(view);
+        scroll.SetPolicy(PolicyType.Never, PolicyType.Automatic);
+        scroll.SetSizeRequest(-1, 72);
+        var frame = Frame.New(null);
+        frame.SetChild(scroll);
+        var label = Ui.Text(title, "caption", "dim-label");
+        label.Halign = Align.Start;
+        var box = VBox(4, label, frame);
+        box.MarginTop = 10;
+        return box;
+    }
+
+    /// Lists the media used on other photos; picking one fills in the Media field.
+    void FillMediaPopover()
+    {
+        var list = VBox(2);
+        var used = Model.UsedMedia.Where(m => !string.Equals(m, mediaRow.GetText(), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (used.Count == 0) list.Append(Ui.Text("No other media yet", "dim-label"));
+        foreach (var m in used)
+        {
+            var b = Button.NewWithLabel(m);
+            b.AddCssClass("flat");
+            b.OnClicked += (_, _) => { mediaRow.SetText(m); mediaPopover.Popdown(); };
+            list.Append(b);
+        }
+        Margins(list, 6);
+        mediaPopover.SetChild(list);
+    }
+
     static Widget Sized(Scale s)
     {
         s.SetSizeRequest(170, -1);
@@ -237,6 +298,11 @@ public sealed class Inspector
             {
                 var s = item.Settings;
                 if (nameRow.GetText() != item.Name) nameRow.SetText(item.Name);
+                var d = item.Details;
+                if (dateRow.GetText() != d.DateMade) dateRow.SetText(d.DateMade);
+                if (mediaRow.GetText() != d.Media) mediaRow.SetText(d.Media);
+                if ((aboutView.GetBuffer().Text ?? "") != d.About) aboutView.GetBuffer().Text = d.About;
+                if ((notesView.GetBuffer().Text ?? "") != d.Notes) notesView.GetBuffer().Text = d.Notes;
                 centerButton.Active = !s.KeepPage;
                 keepButton.Active = s.KeepPage;
                 framingNote.SetText(s.KeepPage ? "Keeps the whole page, including its empty space." : "Centers the artwork inside an even margin.");

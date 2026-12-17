@@ -19,6 +19,11 @@ public sealed class Inspector
     readonly StackPanel photoPanel;
     readonly TextBox nameBox = new() { Padding = new Thickness(8, 5, 8, 6) };
     readonly TextBlock nameNote = Text("The name is used for the saved files.", 12, true);
+    // details: date or year made, media (typed, or picked from media used before), description, notes
+    readonly TextBox dateBox = new() { Padding = new Thickness(8, 5, 8, 6) };
+    readonly ComboBox mediaBox = new() { IsEditable = true, Padding = new Thickness(6, 4, 6, 5) };
+    readonly TextBox aboutBox = new() { Padding = new Thickness(8, 5, 8, 6), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 56, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    readonly TextBox notesBox = new() { Padding = new Thickness(8, 5, 8, 6), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 56, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly ToggleButton center, keep;
     readonly TextBlock framingNote = Text("", 12, true);
     readonly Slider margin, whitening, contrast, vividness;
@@ -47,6 +52,25 @@ public sealed class Inspector
         nameBox.TextChanged += (_, _) => { if (!syncing) Model.Rename(nameBox.Text); };
         var nameCard = Card(VStack(6, Text("Name for the saved files", 12, true), nameBox, nameNote));
         ((FrameworkElement)((StackPanel)nameCard.Child).Children[0]).Margin = new Thickness(0, 10, 0, 12);
+
+        // About the piece
+        dateBox.TextChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { DateMade = dateBox.Text }); };
+        mediaBox.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
+            new TextChangedEventHandler((_, _) => { if (!syncing) Model.UpdateDetails(d => d with { Media = mediaBox.Text ?? "" }); }));
+        mediaBox.SelectionChanged += (_, _) =>
+        {
+            if (!syncing && mediaBox.SelectedItem is string m) Model.UpdateDetails(d => d with { Media = m });
+        };
+        mediaBox.DropDownOpened += (_, _) => { syncing = true; try { mediaBox.ItemsSource = Model.UsedMedia; } finally { syncing = false; } };
+        aboutBox.TextChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { About = aboutBox.Text }); };
+        notesBox.TextChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { Notes = notesBox.Text }); };
+        var aboutCard = Card(VStack(6,
+            Text("Date or year made", 12, true), dateBox,
+            Text("Media", 12, true), mediaBox,
+            Text("Description", 12, true), aboutBox,
+            Text("Notes", 12, true), notesBox,
+            Text("The name, date, media and description are added to the saved pictures. Notes stay in Clean Page.", 12, true)));
+        ((FrameworkElement)((StackPanel)aboutCard.Child).Children[0]).Margin = new Thickness(0, 10, 0, 0);
 
         // Framing
         var seg = Segmented("Center artwork", "Keep page");
@@ -119,8 +143,8 @@ public sealed class Inspector
         applyAll = Btn("Apply to All", () => Model.ApplyToAll(), tooltip: "Use these settings for every photo in the list");
         var settingsButtons = HStack(8, reset, applyAll);
 
-        photoPanel = VStack(8, Heading("Name"), nameCard, Heading("Framing"), framingCard, Heading("Color"), colorCard, printSection, settingsButtons);
-        foreach (var h in new[] { 2, 4 }) ((FrameworkElement)photoPanel.Children[h]).Margin = new Thickness(0, 18, 0, 0);
+        photoPanel = VStack(8, Heading("Name"), nameCard, Heading("About the Piece"), aboutCard, Heading("Framing"), framingCard, Heading("Color"), colorCard, printSection, settingsButtons);
+        foreach (var h in new[] { 2, 4, 6 }) ((FrameworkElement)photoPanel.Children[h]).Margin = new Thickness(0, 18, 0, 0);
         printSection.Margin = new Thickness(0, 18, 0, 0);
         settingsButtons.Margin = new Thickness(0, 12, 0, 0);
 
@@ -170,6 +194,11 @@ public sealed class Inspector
             {
                 var s = item.Settings;
                 if (nameBox.Text != item.Name) nameBox.Text = item.Name;
+                var d = item.Details;
+                if (dateBox.Text != d.DateMade) dateBox.Text = d.DateMade;
+                if ((mediaBox.Text ?? "") != d.Media) mediaBox.Text = d.Media;
+                if (aboutBox.Text != d.About) aboutBox.Text = d.About;
+                if (notesBox.Text != d.Notes) notesBox.Text = d.Notes;
                 center.IsChecked = !s.KeepPage;
                 keep.IsChecked = s.KeepPage;
                 framingNote.Text = s.KeepPage ? "Keeps the whole page, including its empty space." : "Centers the artwork inside an even margin.";

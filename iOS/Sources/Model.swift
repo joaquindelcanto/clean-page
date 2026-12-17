@@ -10,6 +10,7 @@ final class PhotoItem: ObservableObject, Identifiable {
     let created: Date
     let originalFileName: String
     @Published var name: String { didSet { changed() } }
+    @Published var details: PageDetails { didSet { changed() } }    // date or year made, media, description, notes
     @Published var rotation: Int { didSet { changed() } }           // quarter turns clockwise
     @Published var settings: PhotoSettings { didSet { changed() } }
     var quad: [CGPoint]? { didSet { changed() } }                   // nil = find the page automatically
@@ -21,6 +22,7 @@ final class PhotoItem: ObservableObject, Identifiable {
         created = r.created
         originalFileName = r.originalFileName ?? "original.jpg"
         name = r.name
+        details = r.details
         rotation = r.rotation
         quad = r.quad
         settings = r.settings
@@ -33,8 +35,10 @@ final class PhotoItem: ObservableObject, Identifiable {
     var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     var record: ProjectRecord {
-        ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
-                      originalFileName: originalFileName)
+        var r = ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
+                              originalFileName: originalFileName)
+        r.details = details
+        return r
     }
 
     /// "Today", "Yesterday" or a short date.
@@ -279,6 +283,17 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.namingItem = item }
         }
         return true
+    }
+
+    /// Media already used on pages, most used first, for suggestions while typing.
+    var usedMedia: [String] {
+        var counts: [String: (name: String, n: Int)] = [:]
+        for item in items {
+            let m = item.details.media.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !m.isEmpty else { continue }
+            counts[m.lowercased(), default: (m, 0)].n += 1
+        }
+        return counts.values.sorted { $0.n > $1.n || ($0.n == $1.n && $0.name < $1.name) }.map(\.name)
     }
 
     /// Called when the camera screen has finished closing.
@@ -569,6 +584,7 @@ final class AppModel: ObservableObject {
         let ticket = shareTicket.next()
         let current = hasSession ? session : nil
         let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings, name = item.name
+        let details = item.details
         let print: PrintSpec? = settings.printSpec.isValid ? settings.printSpec : nil
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
         work.async { [weak self] in
@@ -578,7 +594,8 @@ final class AppModel: ObservableObject {
             autoreleasepool {
                 if let s = current ?? PageSession(url: url, quad: quad, rotation: rotation),
                    let written = Engine.export(s, settings: settings, source: url, name: name, folder: folder,
-                                               instagram: true, png: true, print: print, printPDF: print != nil) {
+                                               instagram: true, png: true, print: print, printPDF: print != nil,
+                                               details: details) {
                     for (i, file) in written.enumerated() {
                         let f = ShareFile(file)
                         let ext = file.pathExtension.lowercased()

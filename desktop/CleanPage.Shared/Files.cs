@@ -20,6 +20,79 @@ public interface IImageCodec
     IReadOnlySet<string> Extensions { get; }
 }
 
+/// The title and description written into saved pictures (from the page's name and details) as XMP, which
+/// Photos, Lightroom, Windows and other apps read. The notes are never included. Mirrors Engine.FileText on the Mac.
+public static class FileText
+{
+    static string Xml(string s) => System.Security.SecurityElement.Escape(s) ?? "";
+
+    static byte[]? Xmp(string title, string caption)
+    {
+        title = title.Trim(); caption = caption.Trim();
+        if (title.Length == 0 && caption.Length == 0) return null;
+        var sb = new StringBuilder();
+        sb.Append("<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>");
+        sb.Append("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">");
+        sb.Append("<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">");
+        if (title.Length > 0) sb.Append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Xml(title)).Append("</rdf:li></rdf:Alt></dc:title>");
+        if (caption.Length > 0) sb.Append("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Xml(caption)).Append("</rdf:li></rdf:Alt></dc:description>");
+        sb.Append("</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
+        return Encoding.UTF8.GetBytes(sb.ToString());
+    }
+
+    /// Adds an XMP block to a JPEG, after its JFIF header if it has one.
+    public static byte[] AddToJpeg(byte[] jpeg, string title, string caption)
+    {
+        if (jpeg.Length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 || Xmp(title, caption) is not { } xmp) return jpeg;
+        byte[] ns = Encoding.ASCII.GetBytes("http://ns.adobe.com/xap/1.0/\0");
+        int len = 2 + ns.Length + xmp.Length;
+        if (len > 65535) return jpeg;                                 // far longer than any description
+        int at = 2;
+        if (jpeg[2] == 0xFF && jpeg[3] == 0xE0) at = 4 + ((jpeg[4] << 8) | jpeg[5]);     // keep JFIF first
+        var o = new byte[jpeg.Length + 2 + len];
+        Buffer.BlockCopy(jpeg, 0, o, 0, at);
+        o[at] = 0xFF; o[at + 1] = 0xE1; o[at + 2] = (byte)(len >> 8); o[at + 3] = (byte)len;
+        Buffer.BlockCopy(ns, 0, o, at + 4, ns.Length);
+        Buffer.BlockCopy(xmp, 0, o, at + 4 + ns.Length, xmp.Length);
+        Buffer.BlockCopy(jpeg, at, o, at + 2 + len, jpeg.Length - at);
+        return o;
+    }
+
+    /// Adds an XMP block to a PNG, as an iTXt chunk right after its IHDR chunk.
+    public static byte[] AddToPng(byte[] png, string title, string caption)
+    {
+        if (png.Length < 33 || png[1] != (byte)'P' || Xmp(title, caption) is not { } xmp) return png;
+        var data = new List<byte>(Encoding.ASCII.GetBytes("XML:com.adobe.xmp"));
+        data.AddRange(new byte[] { 0, 0, 0, 0, 0 });                 // end of keyword, no compression, no language, no translation
+        data.AddRange(xmp);
+        byte[] type = Encoding.ASCII.GetBytes("iTXt");
+        var chunk = new List<byte>();
+        int n = data.Count;
+        chunk.AddRange(new[] { (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n });
+        chunk.AddRange(type);
+        chunk.AddRange(data);
+        uint crc = Crc32(type.Concat(data));
+        chunk.AddRange(new[] { (byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc });
+        const int afterIHDR = 8 + 4 + 4 + 13 + 4;                    // signature, then IHDR's length, type, data, CRC
+        var o = new byte[png.Length + chunk.Count];
+        Buffer.BlockCopy(png, 0, o, 0, afterIHDR);
+        chunk.CopyTo(o, afterIHDR);
+        Buffer.BlockCopy(png, afterIHDR, o, afterIHDR + chunk.Count, png.Length - afterIHDR);
+        return o;
+    }
+
+    static uint Crc32(IEnumerable<byte> bytes)
+    {
+        uint c = 0xFFFFFFFF;
+        foreach (byte b in bytes)
+        {
+            c ^= b;
+            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+        }
+        return c ^ 0xFFFFFFFF;
+    }
+}
+
 public static class Jpeg
 {
     /// Stores a print resolution in a JPEG's JFIF header (adding the header if the encoder left it out),
@@ -69,7 +142,7 @@ public static class Pdf
 {
     /// A one-page PDF exactly `widthIn` x `heightIn` inches with the JPEG filling the page. The JPEG is embedded
     /// as it is, so the PDF is about the same size as the JPEG.
-    public static byte[] SinglePage(byte[] jpeg, double widthIn, double heightIn, string title)
+    public static byte[] SinglePage(byte[] jpeg, double widthIn, double heightIn, string title, string subject = "")
     {
         var size = Jpeg.Size(jpeg) ?? throw new ArgumentException("not a JPEG");
         string pw = (widthIn * 72).ToString("0.###", CultureInfo.InvariantCulture);
@@ -91,7 +164,7 @@ public static class Pdf
         W("\nendstream\nendobj\n");
         string content = $"q {pw} 0 0 {ph} 0 0 cm /Im0 Do Q";
         Obj($"<< /Length {content.Length} >>\nstream\n{content}\nendstream");
-        Obj($"<< /Title ({PdfText(title)}) /Creator (Clean Page) /Producer (Clean Page) >>");
+        Obj($"<< /Title {PdfText(title)}{(subject.Trim().Length > 0 ? " /Subject " + PdfText(subject) : "")} /Creator (Clean Page) /Producer (Clean Page) >>");
         long xref = ms.Position;
         W($"xref\n0 {offsets.Count + 1}\n0000000000 65535 f \n");
         foreach (var o in offsets) W(o.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n \n");
@@ -99,16 +172,16 @@ public static class Pdf
         return ms.ToArray();
     }
 
+    /// A PDF text string: plain text in brackets, or UTF-16 in hex for anything beyond plain ASCII.
     static string PdfText(string s)
     {
-        var sb = new StringBuilder();
-        foreach (char c in s)
+        if (s.All(c => c >= 32 && c < 127))
         {
-            if (c == '(' || c == ')' || c == '\\') sb.Append('\\').Append(c);
-            else if (c >= 32 && c < 127) sb.Append(c);
-            else sb.Append('?');
+            var sb = new StringBuilder("(");
+            foreach (char c in s) { if (c == '(' || c == ')' || c == '\\') sb.Append('\\'); sb.Append(c); }
+            return sb.Append(')').ToString();
         }
-        return sb.ToString();
+        return "<FEFF" + Convert.ToHexString(Encoding.BigEndianUnicode.GetBytes(s)) + ">";
     }
 }
 

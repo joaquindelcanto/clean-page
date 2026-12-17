@@ -371,19 +371,48 @@ enum Engine {
     // MARK: saving
 
     /// Writes an image file. `dpi`, when given, is stored in the file so other apps print it at the intended size.
-    static func write(_ image: CGImage, to url: URL, type: UTType, quality: Double = 0.92, dpi: Int? = nil) -> Bool {
+    /// The title and description written into saved pictures (from the page's name and details), so Photos,
+    /// Lightroom and other apps can show them. The notes are never included.
+    struct FileText {
+        var title: String
+        var caption: String
+        init(name: String, details: PageDetails?) {
+            title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            caption = details?.caption() ?? ""
+        }
+    }
+
+    static func write(_ image: CGImage, to url: URL, type: UTType, quality: Double = 0.92, dpi: Int? = nil,
+                      text: FileText? = nil) -> Bool {
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else { return false }
         var props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        var tiff: [CFString: Any] = [:]
         if let d = dpi {
             props[kCGImagePropertyDPIWidth] = d
             props[kCGImagePropertyDPIHeight] = d
             props[kCGImagePropertyJFIFDictionary] = [kCGImagePropertyJFIFXDensity: d,
                                                       kCGImagePropertyJFIFYDensity: d,
                                                       kCGImagePropertyJFIFDensityUnit: 1] as [CFString: Any]
-            props[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFXResolution: d,
-                                                      kCGImagePropertyTIFFYResolution: d,
-                                                      kCGImagePropertyTIFFResolutionUnit: 2] as [CFString: Any]
+            tiff[kCGImagePropertyTIFFXResolution] = d
+            tiff[kCGImagePropertyTIFFYResolution] = d
+            tiff[kCGImagePropertyTIFFResolutionUnit] = 2
         }
+        if let t = text {
+            var iptc: [CFString: Any] = [:]
+            var png: [CFString: Any] = [:]
+            if !t.title.isEmpty {
+                iptc[kCGImagePropertyIPTCObjectName] = t.title
+                png[kCGImagePropertyPNGTitle] = t.title
+            }
+            if !t.caption.isEmpty {
+                iptc[kCGImagePropertyIPTCCaptionAbstract] = t.caption
+                tiff[kCGImagePropertyTIFFImageDescription] = t.caption
+                png[kCGImagePropertyPNGDescription] = t.caption
+            }
+            if !iptc.isEmpty { props[kCGImagePropertyIPTCDictionary] = iptc }
+            if type == .png && !png.isEmpty { props[kCGImagePropertyPNGDictionary] = png }
+        }
+        if !tiff.isEmpty { props[kCGImagePropertyTIFFDictionary] = tiff }
         CGImageDestinationAddImage(dest, image, props as CFDictionary)
         return CGImageDestinationFinalize(dest)
     }
@@ -406,7 +435,7 @@ enum Engine {
     /// Saves the cleaned JPEG and any extras under `name`. Returns the files written, or nil on failure.
     /// Writes a one-page PDF exactly `width` x `height` inches with the image filling the page.
     /// The image is embedded as a JPEG so the PDF stays about the same size as the JPEG file.
-    static func writePDF(_ image: CGImage, width: Double, height: Double, to url: URL, title: String) -> Bool {
+    static func writePDF(_ image: CGImage, width: Double, height: Double, to url: URL, title: String, subject: String = "") -> Bool {
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
         let opts: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95]
@@ -415,7 +444,8 @@ enum Engine {
               let jpeg = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return false }
         var box = CGRect(x: 0, y: 0, width: width * 72, height: height * 72)      // PDF units are points: 72 per inch
-        let info: [CFString: Any] = [kCGPDFContextTitle: title, kCGPDFContextCreator: "Clean Page"]
+        var info: [CFString: Any] = [kCGPDFContextTitle: title, kCGPDFContextCreator: "Clean Page"]
+        if !subject.isEmpty { info[kCGPDFContextSubject] = subject }
         guard let ctx = CGContext(url as CFURL, mediaBox: &box, info as CFDictionary) else { return false }
         ctx.beginPDFPage(nil)
         ctx.interpolationQuality = .high
@@ -429,23 +459,25 @@ enum Engine {
     enum OriginalNaming { case prefixed, suffixed }
 
     static func export(_ s: PageSession, settings: PhotoSettings, source: URL, name: String, folder: URL?, instagram: Bool, png: Bool,
-                       print: PrintSpec? = nil, printPDF: Bool = false, original: OriginalNaming? = nil) -> [URL]? {
+                       print: PrintSpec? = nil, printPDF: Bool = false, original: OriginalNaming? = nil,
+                       details: PageDetails? = nil, title: String? = nil) -> [URL]? {
+        let text = FileText(name: title ?? name, details: details)      // title: the page's own name, not "name 2"
         let dir = folder ?? source.deletingLastPathComponent().appendingPathComponent("Cleaned", isDirectory: true)
         do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch { return nil }
         let base = safeName(name, fallback: source)
         var written: [URL] = []
         guard let main = render(s, settings: settings, full: true, output: .main), let cg = main.cgImage() else { return nil }
         let mainURL = dir.appendingPathComponent(base + ".jpg")
-        guard write(cg, to: mainURL, type: .jpeg) else { return nil }
+        guard write(cg, to: mainURL, type: .jpeg, text: text) else { return nil }
         written.append(mainURL)
         if png {
             cp_white_to_alpha(main.ptr, Int32(main.width), Int32(main.height), Int32(main.stride))
             let url = dir.appendingPathComponent(base + " transparent.png")
-            if let a = main.cgImage(alpha: true), write(a, to: url, type: .png) { written.append(url) }
+            if let a = main.cgImage(alpha: true), write(a, to: url, type: .png, text: text) { written.append(url) }
         }
         if instagram, let ig = render(s, settings: settings, full: true, output: .instagram), let igCG = ig.cgImage() {
             let url = dir.appendingPathComponent(base + " 3x4 IG.jpg")
-            if write(igCG, to: url, type: .jpeg) { written.append(url) }
+            if write(igCG, to: url, type: .jpeg, text: text) { written.append(url) }
         }
         if let spec = print, let info = printInfo(s, settings: settings, spec: spec),
            let full = render(s, settings: settings, full: true, output: .print(spec)) {
@@ -457,10 +489,10 @@ enum Engine {
             let printName = base + " " + PrintSpec.label(info.width, info.height)
             if let cg = sized.cgImage() {
                 let url = dir.appendingPathComponent(printName + ".jpg")
-                if write(cg, to: url, type: .jpeg, quality: 0.95, dpi: dpi) { written.append(url) }
+                if write(cg, to: url, type: .jpeg, quality: 0.95, dpi: dpi, text: text) { written.append(url) }
                 if printPDF {
                     let pdfURL = dir.appendingPathComponent(printName + ".pdf")
-                    if writePDF(cg, width: info.width, height: info.height, to: pdfURL, title: base) { written.append(pdfURL) }
+                    if writePDF(cg, width: info.width, height: info.height, to: pdfURL, title: text.title.isEmpty ? base : text.title, subject: text.caption) { written.append(pdfURL) }
                 }
             }
         }

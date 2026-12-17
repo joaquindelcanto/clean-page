@@ -13,6 +13,7 @@ struct ProjectRecord: Codable, Identifiable {
     var created: Date
     var modified: Date
     var name: String                 // used for the saved files
+    var details = PageDetails()      // date or year made, media, description, notes (Dec 17)
     var rotation: Int                // quarter turns clockwise
     var quad: [CGPoint]?             // page corners placed by hand; nil = find the page automatically
     var settings: PhotoSettings
@@ -41,6 +42,26 @@ struct ProjectRecord: Codable, Identifiable {
     // Written by hand so that projects saved by an older version still open after new fields are added.
     enum CodingKeys: String, CodingKey {
         case id, created, modified, name, rotation, quad, settings, sourcePath, sourceBookmark, originalFileName
+        case dateMade, media, about = "description", notes
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(created, forKey: .created)
+        try c.encode(modified, forKey: .modified)
+        try c.encode(name, forKey: .name)
+        try c.encode(rotation, forKey: .rotation)
+        try c.encodeIfPresent(quad, forKey: .quad)
+        try c.encode(settings, forKey: .settings)
+        try c.encodeIfPresent(sourcePath, forKey: .sourcePath)
+        try c.encodeIfPresent(sourceBookmark, forKey: .sourceBookmark)
+        try c.encodeIfPresent(originalFileName, forKey: .originalFileName)
+        // details are written only when filled in, so older project files stay as they were
+        if !details.dateMade.isEmpty { try c.encode(details.dateMade, forKey: .dateMade) }
+        if !details.media.isEmpty { try c.encode(details.media, forKey: .media) }
+        if !details.about.isEmpty { try c.encode(details.about, forKey: .about) }
+        if !details.notes.isEmpty { try c.encode(details.notes, forKey: .notes) }
     }
 
     init(from decoder: Decoder) throws {
@@ -55,6 +76,27 @@ struct ProjectRecord: Codable, Identifiable {
         sourcePath = try c.decodeIfPresent(String.self, forKey: .sourcePath)
         sourceBookmark = try c.decodeIfPresent(Data.self, forKey: .sourceBookmark)
         originalFileName = try c.decodeIfPresent(String.self, forKey: .originalFileName)
+        details = PageDetails(dateMade: (try? c.decodeIfPresent(String.self, forKey: .dateMade)) ?? "",
+                              media: (try? c.decodeIfPresent(String.self, forKey: .media)) ?? "",
+                              about: (try? c.decodeIfPresent(String.self, forKey: .about)) ?? "",
+                              notes: (try? c.decodeIfPresent(String.self, forKey: .notes)) ?? "")
+    }
+}
+
+/// What the person knows about a piece, besides its name. All free text. Everything but the notes is also written
+/// into the pictures Clean Page saves and shares (see `Engine.export`).
+struct PageDetails: Equatable {
+    var dateMade = ""      // "2019", "March 2024", "about 2010"
+    var media = ""         // "Colored pencil on paper"
+    var about = ""         // the description
+    var notes = ""         // private: never written into saved pictures
+
+    /// The text other apps show as the picture's description: the description, then "Media, date."
+    func caption() -> String {
+        let line = [media, dateMade].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: ", ")
+        let parts = [about.trimmingCharacters(in: .whitespacesAndNewlines), line.isEmpty ? "" : line + (line.hasSuffix(".") ? "" : ".")]
+        return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
 

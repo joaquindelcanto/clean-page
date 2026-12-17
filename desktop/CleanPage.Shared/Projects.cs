@@ -17,6 +17,7 @@ public sealed class ProjectRecord
     public DateTime Created = DateTime.UtcNow;
     public DateTime Modified = DateTime.UtcNow;
     public string Name = "Artwork";             // used for the saved files
+    public PageDetails Details = new();         // date or year made, media, description, notes (Dec 17)
     public int Rotation;                        // quarter turns clockwise
     public float[]? Quad;                       // page corners placed by hand (TL,TR,BR,BL x,y); null = find automatically
     public PhotoSettings Settings = new();
@@ -56,6 +57,11 @@ public sealed class ProjectRecord
         }
         if (SourcePath != null) o["sourcePath"] = SourcePath;
         if (OriginalFileName != null) o["originalFileName"] = OriginalFileName;
+        // details are written only when filled in, with the Mac's keys
+        if (Details.DateMade.Length > 0) o["dateMade"] = Details.DateMade;
+        if (Details.Media.Length > 0) o["media"] = Details.Media;
+        if (Details.About.Length > 0) o["description"] = Details.About;
+        if (Details.Notes.Length > 0) o["notes"] = Details.Notes;
         return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -100,6 +106,7 @@ public sealed class ProjectRecord
             }
             r.SourcePath = Str(o, "sourcePath");
             r.OriginalFileName = Str(o, "originalFileName");
+            r.Details = new PageDetails(Str(o, "dateMade") ?? "", Str(o, "media") ?? "", Str(o, "description") ?? "", Str(o, "notes") ?? "");
             return r;
         }
         catch { return null; }
@@ -112,6 +119,19 @@ public sealed class ProjectRecord
     {
         var s = Str(o, k);
         return s != null && DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+    }
+}
+
+/// What the person knows about a piece, besides its name. All free text. Everything but the notes is also written
+/// into the pictures Clean Page saves (see `Engine.Export`). Same as PageDetails in Shared/Projects.swift.
+public sealed record PageDetails(string DateMade = "", string Media = "", string About = "", string Notes = "")
+{
+    /// The text other apps show as the picture's description: the description, then "Media, date."
+    public string Caption()
+    {
+        string line = string.Join(", ", new[] { Media.Trim(), DateMade.Trim() }.Where(x => x.Length > 0));
+        if (line.Length > 0 && !line.EndsWith('.')) line += ".";
+        return string.Join("\n\n", new[] { About.Trim(), line }.Where(x => x.Length > 0));
     }
 }
 

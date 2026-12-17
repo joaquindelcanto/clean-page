@@ -5,8 +5,7 @@ struct ProjectsView: View {
     @EnvironmentObject var model: AppModel
     @State private var selecting = false
     @State private var picked = Set<UUID>()
-    @State private var renaming: PhotoItem?
-    @State private var newName = ""
+    @State private var detailsFor: PhotoItem?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
 
@@ -29,7 +28,7 @@ struct ProjectsView: View {
                                     onFrame: { model.cellFrames[item.id] = $0 })
                             .onTapGesture { tap(item) }
                             .contextMenu {
-                                Button { startRename(item) } label: { Label("Rename", systemImage: "pencil") }
+                                Button { detailsFor = item } label: { Label("Name and Details…", systemImage: "pencil") }
                                 Button {
                                     model.selection = item.id
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showShare = true }
@@ -88,12 +87,8 @@ struct ProjectsView: View {
             picked = picked.filter { id in model.items.contains { $0.id == id } }
             if model.items.isEmpty { selecting = false }
         }
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Save") { if let item = renaming { model.rename(item, to: newName) }; renaming = nil }
-            Button("Cancel", role: .cancel) { renaming = nil }
-        } message: {
-            Text("This name is used for the pictures you save and share.")
+        .sheet(item: $detailsFor) { item in
+            PageDetailsView(item: item).environmentObject(model)
         }
     }
 
@@ -106,10 +101,6 @@ struct ProjectsView: View {
         }
     }
 
-    private func startRename(_ item: PhotoItem) {
-        newName = item.name
-        renaming = item
-    }
 }
 
 struct ProjectCell: View {

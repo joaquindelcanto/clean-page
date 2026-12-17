@@ -16,6 +16,7 @@ final class PhotoItem: ObservableObject, Identifiable {
     @Published var settings = PhotoSettings() { didSet { changed() } }
     @Published var status: Status = .new
     @Published var name: String { didSet { changed() } }          // used for the saved files
+    @Published var details = PageDetails() { didSet { changed() } }   // date or year made, media, description, notes
     @Published var rotation = 0 { didSet { changed() } }          // quarter turns clockwise
     var quad: [CGPoint]? { didSet { changed() } }                 // nil = find the page automatically
     var missing = false                // Clean Page's copy of the photo could not be found
@@ -39,6 +40,7 @@ final class PhotoItem: ObservableObject, Identifiable {
         self.url = ProjectStore.shared.folder(for: r.id).appendingPathComponent(originalFileName)
         self.sourcePath = r.sourcePath
         self.name = r.name
+        self.details = r.details
         self.rotation = r.rotation
         self.quad = r.quad
         self.settings = r.settings
@@ -46,8 +48,10 @@ final class PhotoItem: ObservableObject, Identifiable {
     }
 
     var record: ProjectRecord {
-        ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
-                      sourcePath: sourcePath, originalFileName: originalFileName)
+        var r = ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
+                              sourcePath: sourcePath, originalFileName: originalFileName)
+        r.details = details
+        return r
     }
 
     private func changed() { onChange?() }
@@ -425,6 +429,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Media already used on photos, most used first, for suggestions while typing.
+    var usedMedia: [String] {
+        var counts: [String: (name: String, n: Int)] = [:]
+        for item in items {
+            let m = item.details.media.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !m.isEmpty else { continue }
+            counts[m.lowercased(), default: (m, 0)].n += 1
+        }
+        return counts.values.sorted { $0.n > $1.n || ($0.n == $1.n && $0.name < $1.name) }.map(\.name)
+    }
+
     // MARK: rotation
 
     /// Turn the selected photo a quarter turn counter-clockwise (left), like Photos.
@@ -591,8 +606,10 @@ final class AppModel: ObservableObject {
         let wantPrint = printEnabled
         let wantPDF = printPDF
         let current = isLoading ? nil : session, currentID = sessionItem
-        struct Job { let item: PhotoItem; let url: URL; let quad: [CGPoint]?; let settings: PhotoSettings; let rotation: Int; let name: String }
-        let jobs = targets.map { Job(item: $0, url: $0.url, quad: $0.quad, settings: $0.settings, rotation: $0.rotation, name: $0.name) }
+        struct Job { let item: PhotoItem; let url: URL; let quad: [CGPoint]?; let settings: PhotoSettings; let rotation: Int; let name: String
+                     let details: PageDetails }
+        let jobs = targets.map { Job(item: $0, url: $0.url, quad: $0.quad, settings: $0.settings, rotation: $0.rotation, name: $0.name,
+                                     details: $0.details) }
         work.async { [weak self] in
             var done = 0, failed = 0
             var lastFolder: URL?
@@ -613,7 +630,8 @@ final class AppModel: ObservableObject {
                     var ok = false
                     if let s = s, let files = Engine.export(s, settings: job.settings, source: job.url, name: saveName, folder: folder, instagram: instagram, png: png,
                                                            print: wantPrint && job.settings.printSpec.isValid ? job.settings.printSpec : nil,
-                                                           printPDF: wantPDF, original: original ? (originalPrefix ? .prefixed : .suffixed) : nil) {
+                                                           printPDF: wantPDF, original: original ? (originalPrefix ? .prefixed : .suffixed) : nil,
+                                                           details: job.details, title: job.name) {
                         ok = true
                         lastFolder = files.first?.deletingLastPathComponent()
                     }
