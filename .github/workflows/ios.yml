@@ -70,6 +70,7 @@ jobs:
                                  ("22222222-2222-2222-2222-222222222222", "Second Drawing", "2026-12-12")]:
               d = os.path.join(root, pid); os.makedirs(d, exist_ok=True)
               shutil.copy(sys.argv[2], os.path.join(d, "original.jpg"))
+              shutil.copy(sys.argv[2], os.path.join(d, "thumbnail.jpg"))   # so the grid has pictures at once
               json.dump({"id": pid, "created": day + "T15:00:00Z", "modified": day + "T15:00:00Z", "name": name,
                          "rotation": 0, "settings": {"keepPage": False, "margin": 0.2, "whitening": 0.5, "contrast": 1,
                          "vividness": 1, "printWidth": 8, "printHeight": 10, "printMatchOrientation": True},
