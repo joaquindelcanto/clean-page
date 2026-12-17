@@ -16,7 +16,11 @@ import json, os, re, subprocess, sys, urllib.parse
 from datetime import datetime, timedelta, timezone
 
 REPO = "joaquindelcanto/clean-page"
-REFRESH_HOURS = 3        # how often the scheduled task "Refresh the Clean Page builds dashboard" runs
+# The scheduled task "Refresh the Clean Page builds dashboard" runs at minute 34 of every third hour, Austin time
+# (12:34, 3:34, 6:34 and 9:34, morning and evening). Change these if its schedule changes.
+REFRESH_HOURS = 3
+REFRESH_MINUTE = 34
+REFRESH_TZ = "America/Chicago"
 PLATFORMS = ["Mac", "Windows", "Ubuntu", "iPhone & iPad"]
 CHANNEL = {"Mac": "GitHub release (.dmg), in-app updates", "Windows": "GitHub release (.zip)",
            "Ubuntu": "GitHub release (.deb)", "iPhone & iPad": "TestFlight"}
@@ -222,8 +226,13 @@ def main(out):
             {"label": "Collected", "value": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}]
     # when this was collected, and when the scheduled task (every REFRESH_HOURS) should next run
     now_dt = datetime.now(timezone.utc).replace(microsecond=0)
+    from zoneinfo import ZoneInfo
+    local = now_dt.astimezone(ZoneInfo(REFRESH_TZ)).replace(minute=REFRESH_MINUTE, second=0)
+    nxt = local.replace(hour=local.hour - local.hour % REFRESH_HOURS)
+    while nxt <= now_dt + timedelta(minutes=5):
+        nxt += timedelta(hours=REFRESH_HOURS)
     refresh_rows = [{"refreshedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                     "nextAt": (now_dt + timedelta(hours=REFRESH_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "nextAt": nxt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                      "everyHours": REFRESH_HOURS}]
 
     for name, rows in (("platforms", platform_rows), ("builds", build_rows), ("changes", change_rows),
