@@ -112,8 +112,11 @@ final class AppModel: ObservableObject {
             }
             lingering = nil
             saveStandIn(for: oldValue)
-            // opening from the grid: let the zoom animation run before the heavy loading starts
-            loadSession(delay: oldValue == nil ? 0.35 : 0)
+            // opening from the grid: let the zoom animation run before the heavy loading starts; swiping to
+            // another page: wait a moment, so flicking quickly past pages doesn't clean up each one
+            loadSession(delay: oldValue == nil ? 0.35 : nextLoadDelay)
+            nextLoadDelay = 0
+            preloadNeighbours()
         }
     }
     @Published var standIn: UIImage?                // the last cleaned picture, shown until the new one is drawn
@@ -130,6 +133,7 @@ final class AppModel: ObservableObject {
     @Published var isLoading = false
     @Published var message = ""
     @Published var zoomedIn = false { didSet { if zoomedIn != oldValue { refreshPreview() } } }
+    @Published var magnified = false                // zoomed in at all, so dragging moves the picture, not to the next page
     @Published var removalRequest: RemovalRequest?
     @Published var printInfo: PrintInfo?
 
@@ -146,7 +150,13 @@ final class AppModel: ObservableObject {
     @Published var pageShown: UUID?                  // the page on screen, kept while it shrinks back into the grid
     let pageAnimator = PageAnimator()                // how far the page is open: 0 = in the grid, 1 = the whole screen
     @Published var flight: PageFlight?               // the picture travelling between its grid square and the page
-    @Published var pageDrag: CGFloat = 0             // how far the page has been pulled from the left edge
+    @Published var pageDrag: CGFloat = 0             // how far the page has been pulled down, towards the grid
+    @Published var editing = false                   // the page's view switcher and tools are showing (Edit … Done)
+    @Published var revealInGrid: UUID?               // the grid scrolls to this page, so a closing page has a square to shrink into
+    @Published private(set) var stills: [UUID: UIImage] = [:]   // pages' last cleaned pictures, for swiping between pages
+    private var stillOrder: [UUID] = []
+    private var nextLoadDelay: Double = 0
+    var pageClosing = false
     var cellFrames: [UUID: CGRect] = [:]             // where each grid square is on screen
     var previewFrame: CGRect = .zero                 // where the editor's picture area is on screen
     var pictureFrame: CGRect = .zero                 // where the editor's picture is drawn (zoom included)
@@ -192,9 +202,15 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {     // start from the grid, whatever opened before
                 self.flight = nil; self.pageShown = nil; self.pageAnimator.set(0); self.selection = nil
             }
+            // open the first page, swipe to the next, edit it, Done, then go back to the grid
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-                if let first = self.items.first { self.openPage(first.id) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 9) { self.closePage() }    // after the slowed opening
+                guard let first = self.items.first else { return }
+                self.openPage(first.id)
+                func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+                after(5) { if self.items.count > 1 { self.showPage(self.items[1].id) } }
+                after(9) { withAnimation(.easeInOut(duration: 0.3 * 8)) { self.editing = true } }
+                after(14) { withAnimation(.easeInOut(duration: 0.3 * 8)) { self.editing = false } }
+                after(19) { self.closePage() }
             }
             return
         }
@@ -204,6 +220,7 @@ final class AppModel: ObservableObject {
             switch d.string(forKey: "CPScreen") ?? "" {
             case "share": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showShare = true }
             case "corners": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showCorners = true }
+            case "edit": self.editing = true
             case "print": self.requestedTool = .print
             case "framing": self.requestedTool = .framing
             case "name": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.namingItem = self.selectedItem }
@@ -326,6 +343,13 @@ final class AppModel: ObservableObject {
     func confirmRemoval(_ request: RemovalRequest?) {
         removalRequest = nil
         guard let ids = request?.ids else { return }
+        // removing the page on screen (iPhone): show the next page instead, or the one before, as Photos does
+        if pageShown != nil, let sel = selection, ids.contains(sel), let i = items.firstIndex(where: { $0.id == sel }),
+           let next = (items[(i + 1)...].first { !ids.contains($0.id) } ?? items[..<i].last { !ids.contains($0.id) }) {
+            preview = nil                       // nothing to keep of a page that is going away
+            editing = false
+            showPage(next.id)
+        }
         for id in ids {
             guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
             pendingSaves[id]?.cancel()
@@ -333,6 +357,8 @@ final class AppModel: ObservableObject {
             items[index].onChange = nil
             items.remove(at: index)
             ProjectStore.shared.delete(id)
+            stills[id] = nil
+            stillOrder.removeAll { $0 == id }
             if selection == id { selection = nil }
         }
     }
@@ -353,16 +379,16 @@ final class AppModel: ObservableObject {
         let ticket = loadTicket.next()
         if !keepPicture {
             preview = nil
-            standIn = nil
+            standIn = stills[item.id]           // already in memory after swiping past it
             pendingTurns = 0
             let standInURL = item.standInURL
-            thumbs.async { [weak self] in
+            if standIn == nil { thumbs.async { [weak self] in
                 guard let image = UIImage(contentsOfFile: standInURL.path)?.preparingForDisplay() else { return }
                 DispatchQueue.main.async {
                     guard let self = self, self.loadTicket.isCurrent(ticket), self.preview == nil else { return }
                     self.standIn = image
                 }
-            }
+            } }
         }
         message = ""
         let url = item.url, quad = item.quad, id = item.id, rotation = item.rotation
@@ -464,6 +490,7 @@ final class AppModel: ObservableObject {
     /// Keeps a sharp copy of a page's cleaned picture to show at once the next time it opens.
     private func saveStandIn(for id: UUID?) {
         guard let id, let item = items.first(where: { $0.id == id }), previewMode == .cleaned, let image = preview else { return }
+        keepStill(UIImage(cgImage: image), for: id)     // at once, so swiping back shows it as it is now
         let url = item.standInURL
         thumbs.async {
             let longest = Double(max(image.width, image.height))
@@ -565,6 +592,44 @@ final class AppModel: ObservableObject {
         var text = "\(Int(info.nativeDPI.rounded())) dpi: \(info.quality)."
         if info.nativeDPI > PrintSpec.maxDPI { text += " Saved at \(Int(PrintSpec.maxDPI)) dpi." }
         return text
+    }
+
+    // MARK: swiping between pages (iPhone)
+
+    /// Shows another page in the open page's place (swiping left or right).
+    func showPage(_ id: UUID) {
+        guard selection != id, items.contains(where: { $0.id == id }) else { return }
+        nextLoadDelay = 0.15
+        pageShown = id
+        selection = id
+        zoomedIn = false
+        magnified = false
+    }
+
+    private func keepStill(_ image: UIImage, for id: UUID) {
+        stills[id] = image
+        stillOrder.removeAll { $0 == id }
+        stillOrder.append(id)
+        while stillOrder.count > 5 { stills[stillOrder.removeFirst()] = nil }
+    }
+
+    /// Reads a page's saved cleaned picture into memory, if it isn't there yet.
+    func loadStill(_ item: PhotoItem) {
+        guard stills[item.id] == nil else { return }
+        let url = item.standInURL, id = item.id
+        thumbs.async { [weak self] in
+            guard let image = UIImage(contentsOfFile: url.path)?.preparingForDisplay() else { return }
+            DispatchQueue.main.async {
+                guard let self, self.stills[id] == nil, self.items.contains(where: { $0.id == id }) else { return }
+                self.keepStill(image, for: id)
+            }
+        }
+    }
+
+    /// The pages on either side of the open one, ready before they are swiped to.
+    private func preloadNeighbours() {
+        guard pageShown != nil, let i = items.firstIndex(where: { $0.id == selection }) else { return }
+        for j in [i + 1, i - 1] where items.indices.contains(j) { loadStill(items[j]) }
     }
 
     // MARK: sharing and saving

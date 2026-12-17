@@ -121,17 +121,17 @@ struct PhoneRootView: View {
 }
 
 /// The page over the grid. It fades in as its picture grows out of the grid square; with no grid square to grow
-/// from (a new photo) it also grows a little. Only this small view follows every frame of the animation.
+/// from (a new photo) it also grows a little. Pulled down, it follows the finger and lets the grid show through.
+/// Only this small view follows every frame of the animation.
 private struct PageLayer: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var animator: PageAnimator
 
     var body: some View {
-        NavigationStack { EditorView() }
-            .opacity(Double(animator.progress))
+        NavigationStack { PhonePageView() }
+            .opacity(Double(animator.progress) * (1 - min(0.45, Double(model.pageDrag) / 500)))
             .scaleEffect(model.flight == nil ? 0.96 + 0.04 * animator.progress : 1)
-            .offset(x: model.pageDrag)
-            .overlay(alignment: .leading) { BackSwipeEdge() }
+            .offset(y: model.pageDrag)
     }
 }
 

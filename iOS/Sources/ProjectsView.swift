@@ -10,6 +10,7 @@ struct ProjectsView: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
 
     var body: some View {
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // "Pages" with the count on the same line, in place of the system's large title
@@ -26,6 +27,7 @@ struct ProjectsView: View {
                         ProjectCell(item: item, selecting: selecting, picked: picked.contains(item.id),
                                     travelling: model.flight?.id == item.id,
                                     onFrame: { model.cellFrames[item.id] = $0 })
+                            .id(item.id)
                             .onTapGesture { tap(item) }
                             .contextMenu {
                                 Button { detailsFor = item } label: { Label("Name and Details…", systemImage: "pencil") }
@@ -49,6 +51,13 @@ struct ProjectsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
+        }
+        .onChange(of: model.revealInGrid) { _, id in
+            // a page closing that was swiped to: bring its square into view to shrink back into
+            if let id, let frame = model.cellFrames[id], let screen = Presenter.top()?.view.window?.bounds,
+               screen.insetBy(dx: 0, dy: 100).contains(frame) { return }
+            if let id { scroller.scrollTo(id, anchor: .center) }
+        }
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("")
@@ -193,6 +202,7 @@ struct WelcomeView: View {
     let inSheet: Bool
 
     var body: some View {
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(spacing: 20) {
                 HStack(spacing: 12) {

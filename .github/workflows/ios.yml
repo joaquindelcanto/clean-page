@@ -105,14 +105,15 @@ jobs:
             say "seeded $DATA"
             if [ "${{ inputs.animation }}" != "true" ]; then
             run "$UDID" "$TAG-projects"
-            run "$UDID" "$TAG-editor" -CPOpen 11111111-1111-1111-1111-111111111111
+            run "$UDID" "$TAG-viewer" -CPOpen 11111111-1111-1111-1111-111111111111
+            run "$UDID" "$TAG-edit" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen edit
             run "$UDID" "$TAG-print" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen print
             run "$UDID" "$TAG-framing" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen framing
             run "$UDID" "$TAG-corners" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen corners
             run "$UDID" "$TAG-share" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen share
             run "$UDID" "$TAG-name" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen name
             fi
-            if [ "$DEVICE" = "iPhone 13 mini" ]; then   # film opening and closing a page (slowed down), print frames
+            if [ "$DEVICE" = "iPhone 13 mini" ]; then   # film opening a page, swiping, editing and closing (slowed down), print frames
               limit 30 xcrun simctl terminate "$UDID" app.cleanpage.CleanPage >/dev/null 2>&1 || true
               say "film the page animation"
               rm -f /tmp/anim.mov

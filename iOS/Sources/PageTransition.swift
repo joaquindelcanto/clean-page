@@ -24,6 +24,7 @@ extension AppModel {
         }
         selection = id
         pageShown = id
+        editing = false
         pageAnimator.set(0)
         pageDrag = 0
         // the sharp saved copy if there is one, so the picture isn't blurry while it grows
@@ -46,23 +47,31 @@ extension AppModel {
 
     /// Closes the page, shrinking its picture back into its grid square.
     func closePage() {
-        guard let id = pageShown, flight == nil else { return }
+        guard let id = pageShown, flight == nil, !pageClosing else { return }
+        pageClosing = true
+        // The page may have been swiped to from one whose square is off screen: scroll the grid to it first.
+        revealInGrid = id
         let item = items.first { $0.id == id }
         let image: UIImage? = (previewMode == .cleaned ? preview.map { UIImage(cgImage: $0) } : nil)
-            ?? standIn ?? item?.thumbnail
-        if let item, let image, let grid = cellFrames[item.id], grid.width > 0 {
-            // where the picture is now (zoomed in or pulled from the edge included)
-            var page = preview != nil && pictureFrame.width > 0 ? pictureFrame : (pageRect(for: image.size) ?? grid)
-            page = page.offsetBy(dx: pageDrag, dy: 0)
-            flight = PageFlight(id: id, image: image, gridRect: grid, pageRect: page)
+            ?? standIn ?? stills[id] ?? item?.thumbnail
+        // where the picture is now (zoomed in or pulled down included)
+        let page: CGRect? = image.flatMap { image in
+            (preview != nil && pictureFrame.width > 0 ? Optional(pictureFrame) : pageRect(for: image.size))?
+                .offsetBy(dx: 0, dy: pageDrag)
         }
-        pageDebug = "close: flight \(flight != nil), page \(Int(pictureFrame.width))x\(Int(pictureFrame.height))"
-        // as when opening: the travelling picture is drawn once where it starts before it moves
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+        // a moment later the grid has scrolled and its squares know where they are
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            if let item, let image, let page, let grid = self.cellFrames[item.id], grid.width > 0 {
+                self.flight = PageFlight(id: id, image: image, gridRect: grid, pageRect: page)
+            }
+            self.pageDebug = "close: flight \(self.flight != nil), page \(Int(self.pictureFrame.width))x\(Int(self.pictureFrame.height))"
             self.pageAnimator.run(to: 0) {
                 self.pageShown = nil
                 self.flight = nil
                 self.pageDrag = 0
+                self.editing = false
+                self.pageClosing = false
+                self.revealInGrid = nil
                 if self.selection == id { self.selection = nil }
             }
         }
@@ -76,7 +85,7 @@ extension AppModel {
 
     /// Called by `ZoomableImage` as it lays out. Nothing on screen depends on these, so they aren't published.
     func notePicture(area: CGRect, shown: CGRect?) {
-        guard pageDrag == 0 else { return }       // while pulled from the edge, keep where it was
+        guard pageDrag == 0 else { return }       // while pulled down, keep where it was
         previewFrame = area
         pictureFrame = shown ?? .zero
     }
@@ -102,35 +111,6 @@ struct FlyingPicture: View {
                 .position(x: r.midX - origin.x, y: r.midY - origin.y)
         }
         .ignoresSafeArea()
-    }
-}
-
-/// A strip along the left edge of the page: pulling it to the right takes the page back to the grid, as the
-/// usual back swipe does. The page follows the finger.
-struct BackSwipeEdge: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        Color.clear
-            .frame(width: 22)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                    .onChanged { v in
-                        guard model.flight == nil else { return }
-                        model.pageDrag = max(0, v.translation.width)
-                    }
-                    .onEnded { v in
-                        guard model.flight == nil else { return }
-                        if v.translation.width > 110 || v.predictedEndTranslation.width > 280 {
-                            model.closePage()
-                        } else {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.pageDrag = 0 }
-                        }
-                    }
-            )
-            .accessibilityHidden(true)
     }
 }
 

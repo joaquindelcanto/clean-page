@@ -229,7 +229,9 @@ struct ZoomableImage: View {
                         offset = CGSize(width: offset.width + v.translation.width, height: offset.height + v.translation.height)
                         settle()
                     }
-                }
+                },
+            // only while zoomed in, so the iPhone's swipe to the next page and pull down to close get the finger
+            including: scale > 1.01 ? .all : .subviews
         )
         .onTapGesture(count: 2) {
             withAnimation(.easeInOut(duration: 0.25)) {
@@ -249,6 +251,7 @@ struct ZoomableImage: View {
         .onChange(of: resetKey) { _, _ in
             scale = 1; offset = .zero
             model.zoomedIn = false
+            model.magnified = false
         }
     }
 
@@ -260,6 +263,7 @@ struct ZoomableImage: View {
         offset = CGSize(width: min(max(offset.width, -maxX), maxX), height: min(max(offset.height, -maxY), maxY))
         if scale <= 1.01 { scale = 1; offset = .zero }
         model.zoomedIn = scale > 1.25
+        model.magnified = scale > 1.01
     }
 }
 
