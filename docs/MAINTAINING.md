@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 16, 2026 (Clean Page 1.2 for Mac, Windows and Ubuntu; iPhone/iPad app and TestFlight added).
+Last updated: December 17, 2026 (pre-filled release form from `docs/NEXT-RELEASE.md`; desktop apps keep their own copy of each photo).
 
 ---
 
@@ -51,6 +51,8 @@ Five workflows in `.github/workflows/`:
 The Mac jobs run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon machines were often fully booked in December 2026. The app is built for both kinds of Mac either way. **GitHub expects to offer Intel machines until about August 2027:** before then, change `macos-15-intel` to `macos-15` (or a newer label) in `build.yml` and `release.yml`. The Windows and Ubuntu jobs run on `windows-latest` and `ubuntu-24.04`. The iPhone/iPad jobs run on `macos-26-intel` (Xcode 26 or newer is required for App Store Connect uploads) and download XcodeGen (version in the workflows' `XCODEGEN` line). Builds cost nothing because the repository is public.
 
 ## 4. Publishing a new version
+
+**Shortcut:** the "Clean Page builds" dashboard in Claude (https://claude.ai/artifact/Sw5Aah8LVubr3qeMSTwLd3) has a "Next desktop release" section with the version and release notes from `docs/NEXT-RELEASE.md`. Its **Review and publish on GitHub** button opens GitHub's new-release form with the tag, title and notes already filled in (steps 2 to 4 below); check them and click **Publish release**. Without the dashboard, the same link can be made with `python3 tools/dashboard_data.py <folder>` (`release.json`), or follow the steps by hand:
 
 1. Make sure the latest code is on GitHub and its build on the Actions page is green.
 2. On GitHub, go to Releases > **Draft a new release**.

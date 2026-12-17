@@ -7,9 +7,11 @@ using the `gh` command, and writes three JSON files into the folder given as the
   builds.json     every build per platform (releases, TestFlight uploads, builds under way), newest first,
                   plus a "Next build" row for each app with changes that no build has picked up yet
   changes.json    the changes in each build, and the upcoming ones, per platform
+  release.json    the next desktop release: version, notes (from docs/NEXT-RELEASE.md) and a link that opens
+                  GitHub's new-release form already filled in, for the owner to review and publish
 Run it from the repository folder:  python3 tools/dashboard_data.py /tmp/dash
 """
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, urllib.parse
 from datetime import datetime, timezone
 
 REPO = "joaquindelcanto/clean-page"
@@ -196,11 +198,28 @@ def main(out):
             "upcomingList": "\n".join(c["change"] for c in change_rows if c["platform"] == p and c["build"] == "Upcoming"),
         })
 
+    # the next desktop release, ready to review and publish
+    release_rows = []
+    notes_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "NEXT-RELEASE.md")
+    if os.path.exists(notes_file):
+        text = re.sub(r"<!--.*?-->", "", open(notes_file).read(), flags=re.S).strip()
+        version, _, notes = text.partition("\n")
+        version, notes = version.strip(), notes.strip()
+        published = any(r["tag_name"] == "v" + version for r in releases)
+        query = urllib.parse.urlencode({"tag": "v" + version, "target": "main", "title": "Clean Page " + version,
+                                        "body": notes}, quote_via=urllib.parse.quote)
+        release_rows.append({
+            "version": version, "title": "Clean Page " + version, "notes": notes, "published": published,
+            "waiting": sum(1 for c in change_rows if c["build"] == "Upcoming" and c["platform"] != "iPhone & iPad"),
+            "url": f"https://github.com/{REPO}/releases/new?{query}",
+        })
+
     code = open(__file__).read()
     meta = [{"label": "dashboard_data.py", "value": code, "type": "code", "lang": "python"},
             {"label": "Source", "value": f"GitHub repository {REPO}: releases, Actions runs and logs, git history"},
             {"label": "Collected", "value": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}]
-    for name, rows in (("platforms", platform_rows), ("builds", build_rows), ("changes", change_rows)):
+    for name, rows in (("platforms", platform_rows), ("builds", build_rows), ("changes", change_rows),
+                       ("release", release_rows)):
         with open(os.path.join(out, name + ".json"), "w") as f:
             json.dump({"rows": rows, "meta": meta}, f, indent=1)
     print(len(platform_rows), "platforms,", len(build_rows), "builds,", len(change_rows), "changes")
