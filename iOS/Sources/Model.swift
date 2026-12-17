@@ -95,6 +95,18 @@ final class AppModel: ObservableObject {
     @Published var selection: UUID? {
         didSet {
             guard selection != oldValue else { return }
+            if selection == nil, let old = oldValue {
+                // closing a page: keep it on screen while the editor shrinks back into the grid, then let go
+                lingering = old
+                saveStandIn(for: old)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                    guard let self, self.selection == nil, self.lingering == old else { return }
+                    self.lingering = nil
+                    self.loadSession()
+                }
+                return
+            }
+            lingering = nil
             saveStandIn(for: oldValue)
             // opening from the grid: let the zoom animation run before the heavy loading starts
             loadSession(delay: oldValue == nil ? 0.35 : 0)
@@ -103,6 +115,7 @@ final class AppModel: ObservableObject {
     @Published var standIn: UIImage?                // the last cleaned picture, shown until the new one is drawn
     @Published var pendingTurns = 0                 // quarter turns to the left shown on the old picture while the new one is drawn
     private var turnEnds = Date.distantPast
+    private var lingering: UUID?
     @Published var viewMode: ViewMode = .cleaned { didSet { if viewMode != oldValue { refreshPreview() } } }
     @Published var preview: CGImage?
     @Published var previewMode: ViewMode = .cleaned
@@ -173,8 +186,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    var selectedItem: PhotoItem? { items.first { $0.id == selection } }
-    var hasSession: Bool { session != nil && sessionItem == selection && !isLoading }
+    /// The page on screen: the selection, or for a moment after closing, the page whose editor is still animating away.
+    var shownID: UUID? { selection ?? lingering }
+    var selectedItem: PhotoItem? { items.first { $0.id == shownID } }
+    var hasSession: Bool { session != nil && sessionItem == shownID && !isLoading }
 
     // MARK: projects
 

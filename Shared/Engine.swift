@@ -36,6 +36,15 @@ final class PixelBuffer {
         cp_resize(ptr, Int32(width), Int32(height), Int32(stride), out.ptr, Int32(out.width), Int32(out.height), Int32(out.stride))
         return out
     }
+
+    /// Quarter turns clockwise, pixel for pixel (nothing is resampled).
+    func rotated(_ turns: Int) -> PixelBuffer {
+        let t = ((turns % 4) + 4) % 4
+        if t == 0 { return self }
+        let out = t % 2 == 1 ? PixelBuffer(width: height, height: width) : PixelBuffer(width: width, height: height)
+        cp_rotate90(ptr, Int32(width), Int32(height), Int32(stride), Int32(t), out.ptr, Int32(out.stride))
+        return out
+    }
 }
 
 /// Per-photo adjustments.
@@ -183,6 +192,30 @@ enum Engine {
         guard quad.count == 4 else { return true }
         for i in 0..<4 where abs(quad[i].x - full[i].x) > 1.5 || abs(quad[i].y - full[i].y) > 1.5 { return false }
         return true
+    }
+
+    /// Corners (top-left, top-right, bottom-right, bottom-left, origin top left) after `turns` quarter turns clockwise
+    /// of a photo that measured `size` before turning.
+    static func turnQuad(_ quad: [CGPoint], turns: Int, size: CGSize) -> [CGPoint] {
+        var q = quad, s = size
+        for _ in 0..<(((turns % 4) + 4) % 4) {
+            let f = { (p: CGPoint) in CGPoint(x: s.height - p.y, y: p.x) }
+            q = [f(q[3]), f(q[0]), f(q[1]), f(q[2])]
+            s = CGSize(width: s.height, height: s.width)
+        }
+        return q
+    }
+
+    /// The opposite of `turnQuad`: corners on the turned photo back to the photo as taken, which measured `size`.
+    static func unturnQuad(_ quad: [CGPoint], turns: Int, size: CGSize) -> [CGPoint] {
+        let t = ((turns % 4) + 4) % 4
+        var q = quad
+        for k in stride(from: t - 1, through: 0, by: -1) {
+            let before = k % 2 == 0 ? size : CGSize(width: size.height, height: size.width)   // size before turn k
+            let g = { (p: CGPoint) in CGPoint(x: p.y, y: before.height - p.x) }
+            q = [g(q[1]), g(q[2]), g(q[3]), g(q[0])]
+        }
+        return q
     }
 
     /// Page corners (top-left, top-right, bottom-right, bottom-left) in photo pixels, origin at the top left.
@@ -451,10 +484,17 @@ final class PageSession {
     }
 
     init?(url: URL, quad: [CGPoint]?, rotation: Int = 0) {
-        guard let ci = Engine.loadCI(url, rotation: rotation) else { return nil }
+        // The page is found and straightened on the photo as taken, then turned pixel for pixel, so rotating
+        // never moves the corners or changes the picture: only its direction.
+        let turns = ((rotation % 4) + 4) % 4
+        guard let upright = Engine.loadCI(url, rotation: 0) else { return nil }
+        let ci = turns == 0 ? upright : (Engine.loadCI(url, rotation: turns) ?? upright)
+        let uprightSize = upright.extent.size
         let size = ci.extent.size
-        let q = quad ?? Engine.detectPage(ci)
-        guard let page = Engine.rasterize(Engine.straighten(ci, quad: q, inset: quad == nil ? 0.003 : 0)) else { return nil }
+        let q0 = quad.map { Engine.unturnQuad($0, turns: turns, size: uprightSize) } ?? Engine.detectPage(upright)
+        let q = Engine.turnQuad(q0, turns: turns, size: uprightSize)
+        guard let straight = Engine.rasterize(Engine.straighten(upright, quad: q0, inset: quad == nil ? 0.003 : 0)) else { return nil }
+        let page = straight.rotated(turns)
         var a = CPAnalysis()
         guard let f = cp_analyze(page.ptr, Int32(page.width), Int32(page.height), Int32(page.stride), &a) else { return nil }
         let s = 1400.0 / Double(max(page.width, page.height))

@@ -27,10 +27,15 @@ public sealed unsafe class PageSession : IDisposable
     {
         var loaded = codec.Load(path);
         if (loaded == null) return null;
-        var photo = loaded.Rotated(rotation);
-        var q = quad ?? Engine.FindPage(photo);
-        PixelBuffer page = Engine.IsWholeFrame(q, photo.Width, photo.Height) ? photo : Engine.Straighten(photo, q, quad == null ? 0.003f : 0f);
-        if (page.Width < 16 || page.Height < 16) page = photo;
+        // The page is found and straightened on the photo as taken, then turned pixel for pixel, so rotating
+        // never moves the corners or changes the picture: only its direction.
+        int turns = ((rotation % 4) + 4) % 4;
+        var photo = loaded.Rotated(turns);
+        var q0 = quad != null ? Engine.UnturnQuad(quad, turns, loaded.Width, loaded.Height) : Engine.FindPage(loaded);
+        var q = Engine.TurnQuad(q0, turns, loaded.Width, loaded.Height);
+        PixelBuffer straight = Engine.IsWholeFrame(q0, loaded.Width, loaded.Height) ? loaded : Engine.Straighten(loaded, q0, quad == null ? 0.003f : 0f);
+        if (straight.Width < 16 || straight.Height < 16) straight = loaded;
+        PixelBuffer page = straight.Rotated(turns);
         IntPtr f;
         CPAnalysis a;
         fixed (byte* p = page.Data) f = Native.cp_analyze(p, page.Width, page.Height, page.Stride, out a);
@@ -57,6 +62,45 @@ public static unsafe class Engine
         if (q.Length != 8) return true;
         for (int i = 0; i < 8; i++) if (Math.Abs(q[i] - full[i]) > 1.5f) return false;
         return true;
+    }
+
+    /// Corners (x0,y0 .. x3,y3: top-left, top-right, bottom-right, bottom-left) after `turns` quarter turns clockwise
+    /// of a photo that measured w x h before turning.
+    public static float[] TurnQuad(float[] quad, int turns, int w, int h)
+    {
+        var q = (float[])quad.Clone();
+        float sw = w, sh = h;
+        for (int t = 0; t < ((turns % 4) + 4) % 4; t++)
+        {
+            var o = new float[8];
+            for (int i = 0; i < 4; i++)
+            {
+                int from = (i + 3) % 4;
+                o[2 * i] = sh - q[2 * from + 1];
+                o[2 * i + 1] = q[2 * from];
+            }
+            q = o; (sw, sh) = (sh, sw);
+        }
+        return q;
+    }
+
+    /// The opposite of TurnQuad: corners on the turned photo back to the photo as taken, which measured w x h.
+    public static float[] UnturnQuad(float[] quad, int turns, int w, int h)
+    {
+        var q = (float[])quad.Clone();
+        for (int k = ((turns % 4) + 4) % 4 - 1; k >= 0; k--)
+        {
+            float bh = k % 2 == 0 ? h : w;                // height before turn k
+            var o = new float[8];
+            for (int i = 0; i < 4; i++)
+            {
+                int from = (i + 1) % 4;
+                o[2 * i] = q[2 * from + 1];
+                o[2 * i + 1] = bh - q[2 * from];
+            }
+            q = o;
+        }
+        return q;
     }
 
     /// Page corners in photo pixels, found on a copy about 1280 px across (the same size the Mac uses).
