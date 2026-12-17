@@ -15,6 +15,10 @@ on:
         description: "Also run the app in simulators and print screenshots into the log"
         type: boolean
         default: false
+      animation:
+        description: "With screenshots: only film opening and closing a page on the iPhone (quicker)"
+        type: boolean
+        default: false
       runner:
         description: "GitHub machine to build on"
         default: macos-26-intel
@@ -106,17 +110,43 @@ jobs:
             run "$UDID" "$TAG-corners" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen corners
             run "$UDID" "$TAG-share" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen share
             run "$UDID" "$TAG-name" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen name
-            if [ "$DEVICE" = "iPhone 13 mini" ]; then   # opening and closing a page, slowed down, photographed step by step
+            if [ "$DEVICE" = "iPhone 13 mini" ]; then   # film opening and closing a page (slowed down), print frames
               limit 30 xcrun simctl terminate "$UDID" app.cleanpage.CleanPage >/dev/null 2>&1 || true
-              say "open animation"
+              say "film the page animation"
+              rm -f /tmp/anim.mov
+              xcrun simctl io "$UDID" recordVideo --codec h264 --force /tmp/anim.mov >/dev/null 2>&1 &
+              REC=$!
+              sleep 2
               limit 60 xcrun simctl launch "$UDID" app.cleanpage.CleanPage -CPAnimate YES -CPSlow YES >/dev/null || say "launch failed"
-              sleep 4
-              for i in $(seq -w 1 34); do
-                limit 30 xcrun simctl io "$UDID" screenshot /tmp/anim.png >/dev/null 2>&1 || continue
-                sips -s format jpeg -s formatOptions 55 -Z 520 /tmp/anim.png --out /tmp/anim.jpg >/dev/null
-                echo "SCREENSHOT-BEGIN $TAG-anim-$i"; base64 -i /tmp/anim.jpg; echo "SCREENSHOT-END"
-              done
+              sleep 26
+              kill -INT $REC; wait $REC || true
+              cat > /tmp/frames.swift <<'SWIFT'
+          import AVFoundation
+          import AppKit
+          let asset = AVURLAsset(url: URL(fileURLWithPath: "/tmp/anim.mov"))
+          let gen = AVAssetImageGenerator(asset: asset)
+          gen.appliesPreferredTrackTransform = true
+          gen.maximumSize = CGSize(width: 400, height: 860)
+          gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+          let total = CMTimeGetSeconds(asset.duration)
+          print("film-seconds", total)
+          var t = 2.0, n = 0
+          while t < total {
+              if let cg = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) {
+                  let rep = NSBitmapImageRep(cgImage: cg)
+                  if let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.5]) {
+                      n += 1
+                      print("SCREENSHOT-BEGIN anim-" + String(format: "%03d", n) + "-" + String(format: "%.2f", t))
+                      print(data.base64EncodedString(options: [.lineLength76Characters]))
+                      print("SCREENSHOT-END")
+                  }
+              }
+              t += 0.3
+          }
+          SWIFT
+              limit 300 swift /tmp/frames.swift || say "frames failed"
             fi
+            if [ "${{ inputs.animation }}" = "true" ]; then limit 60 xcrun simctl shutdown "$UDID" || true; break; fi
             if [ "$DEVICE" = "iPhone 13 mini" ]; then   # again in Dark Mode with the largest standard text size
               xcrun simctl ui "$UDID" appearance dark || true
               xcrun simctl ui "$UDID" content_size extra-extra-extra-large || true
