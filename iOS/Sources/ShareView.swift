@@ -4,6 +4,9 @@ import SwiftUI
 struct ShareView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var sharing = false        // Apple's share menu is open over this screen
+    @State private var leftApp = false        // ...and the person went to another app from it (Instagram, say)
 
     var body: some View {
         NavigationStack {
@@ -22,7 +25,13 @@ struct ShareView: View {
                 }
 
                 Section {
-                    Button { Presenter.share(model.chosenShareFiles.map(\.url)) } label: {
+                    Button {
+                        sharing = true
+                        Presenter.share(model.chosenShareFiles.map(\.url)) { completed in
+                            sharing = false
+                            if completed { closeAfterSharing() }       // sent or saved: back to the page
+                        }
+                    } label: {
                         Group {
                             if model.shareFiles == nil {
                                 HStack(spacing: 8) { ProgressView(); Text("Making the pictures…") }
@@ -41,6 +50,16 @@ struct ShareView: View {
                 }
             }
             .onAppear { model.prepareShareFiles() }
+            // Sharing that continues in another app (Instagram opens itself to post) may leave its own screen and
+            // Apple's share menu behind. Coming back to Clean Page from there closes all of them.
+            .onChange(of: phase) { _, now in
+                if sharing && now == .background { leftApp = true }
+                if now == .active && leftApp {
+                    leftApp = false
+                    sharing = false
+                    closeAfterSharing()
+                }
+            }
             .navigationTitle("Share " + (model.selectedItem?.name ?? ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -89,5 +108,11 @@ struct ShareView: View {
         let chosen = model.chosenShareFiles
         if chosen.isEmpty { return "Nothing chosen" }
         return "Total: " + ShareFile.text(chosen.reduce(0) { $0 + $1.bytes })
+    }
+
+    /// Closes this screen, and with it anything still open on top of it (Apple's share menu, another app's
+    /// share screen), so the person is back on the page.
+    private func closeAfterSharing() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { model.showShare = false }
     }
 }

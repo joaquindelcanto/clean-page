@@ -168,8 +168,13 @@ enum Presenter {
         top.present(controller, animated: true)
     }
 
-    static func share(_ urls: [URL]) {
-        present(UIActivityViewController(activityItems: urls, applicationActivities: nil))
+    /// Apple's share menu. `done(true)` once something was actually sent or saved; `done(false)` if it was closed.
+    static func share(_ urls: [URL], done: @escaping (Bool) -> Void = { _ in }) {
+        let vc = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, completed, _, _ in
+            DispatchQueue.main.async { done(completed) }
+        }
+        present(vc)
     }
 
 }
