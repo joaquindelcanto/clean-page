@@ -202,7 +202,6 @@ struct WelcomeView: View {
     let inSheet: Bool
 
     var body: some View {
-        ScrollViewReader { scroller in
         ScrollView {
             VStack(spacing: 20) {
                 HStack(spacing: 12) {
