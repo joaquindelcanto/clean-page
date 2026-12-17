@@ -254,14 +254,8 @@ struct CameraScreen: View {
             VStack(spacing: 0) {
                 topBar
                 Spacer(minLength: 8)
-                viewfinder(in: CGSize(width: geo.size.width, height: max(100, geo.size.height - 230)))
+                viewfinder(in: CGSize(width: geo.size.width, height: max(100, geo.size.height - 190)))
                 Spacer(minLength: 8)
-                Text(hint)
-                    .font(.subheadline)
-                    .foregroundStyle(Color(white: 0.85))
-                    .multilineTextAlignment(.center)
-                    .frame(minHeight: 40)
-                    .padding(.horizontal, 24)
                 bottomBar
             }
         }
@@ -299,8 +293,6 @@ struct CameraScreen: View {
             }
             .accessibilityLabel("Close camera")
             Spacer()
-            statusPill
-            Spacer()
             Button {
                 model.autoCapture.toggle()
                 camera.autoCapture = model.autoCapture
@@ -319,18 +311,23 @@ struct CameraScreen: View {
         .padding(.top, 8)
     }
 
-    @ViewBuilder private var statusPill: some View {
+    @ViewBuilder private var prompt: some View {
         let found = camera.quad != nil
-        HStack(spacing: 6) {
-            Image(systemName: found ? "checkmark" : "viewfinder").font(.footnote.weight(.bold))
-            Text(found ? (camera.steady ? "Page found · hold still" : "Page found") : "Looking for the page…")
-                .font(.footnote.weight(.semibold))
+        if camera.state == .running || camera.state == .starting {
+            HStack(spacing: 6) {
+                if found { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(Color(red: 0.42, green: 0.92, blue: 0.54)) }
+                Text(hint)
+            }
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(.black.opacity(0.55)))
+            .padding(.horizontal, 24)
+            .allowsHitTesting(false)
+            .animation(.easeInOut(duration: 0.2), value: hint)
         }
-        .foregroundStyle(found ? Color(red: 0.42, green: 0.92, blue: 0.54) : Color(white: 0.85))
-        .padding(.horizontal, 14)
-        .frame(height: 32)
-        .background(Capsule().fill(found ? Color.green.opacity(0.22) : Color.white.opacity(0.12)))
-        .animation(.easeInOut(duration: 0.2), value: found)
     }
 
     private func viewfinder(in space: CGSize) -> some View {
@@ -348,6 +345,8 @@ struct CameraScreen: View {
                 CameraPreview(session: camera.session, angle: camera.previewAngle)
                 outline
                 if camera.nearlyFlat { levelIndicator }
+                // the guidance sits in the middle, where the eye is while aiming
+                prompt.offset(y: camera.nearlyFlat ? 70 : 0)
                 if camera.flash { Color.white }
             }
         }
@@ -422,10 +421,10 @@ struct CameraScreen: View {
         case .starting: return "Starting the camera…"
         case .running: break
         }
-        guard camera.quad != nil else { return "Fit the whole page in the frame." }
-        if camera.nearlyFlat && !camera.level { return "Page found. Tilt the phone until the dot is in the middle." }
-        if model.autoCapture { return camera.steady ? "Hold still. The photo is taken in a moment." : "Page found. Hold still, or tap the button." }
-        return "Page found. Tap the button when you're ready."
+        guard camera.quad != nil else { return "Fit the whole page in the frame" }
+        if camera.nearlyFlat && !camera.level { return "Tilt until the dot is centered" }
+        if model.autoCapture { return camera.steady ? "Hold still…" : "Page found · hold still" }
+        return "Page found · tap the button"
     }
 
     private func message(_ text: String, button: String, action: @escaping () -> Void) -> some View {
