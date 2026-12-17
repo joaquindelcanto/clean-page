@@ -182,6 +182,7 @@ struct ZoomableImage: View {
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
             }
+            .background(DismissGestureGuard(active: scale > 1.01))
             .onAppear { container = geo.size }
             .onChange(of: geo.size) { _, s in container = s }
         }
@@ -264,5 +265,62 @@ struct PreviewArea: View {
                 }
             }
         }
+    }
+}
+
+/// While the picture is zoomed in, pinching in or dragging it must move the picture, not close the page.
+/// The zoom transition back to the grid listens for those same gestures on the views around the editor, and SwiftUI
+/// has no switch for that, so while `active` this turns off the pinch, pan and transition gestures of the views
+/// that contain the picture (never SwiftUI's own, which do the zooming, nor the swipe from the screen edge).
+struct DismissGestureGuard: UIViewRepresentable {
+    let active: Bool
+
+    final class Coordinator { var disabled: [UIGestureRecognizer] = []; var wanted = false }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        return v
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        let c = context.coordinator
+        c.wanted = active
+        if active {
+            guard c.disabled.isEmpty else { return }
+            DispatchQueue.main.async {          // once the view is in its window
+                guard c.wanted, c.disabled.isEmpty else { return }
+                var v = view.superview
+                while let current = v {
+                    for g in current.gestureRecognizers ?? [] where g.isEnabled && Self.closesPage(g) {
+                        g.isEnabled = false
+                        c.disabled.append(g)
+                    }
+                    v = current.superview
+                }
+            }
+        } else {
+            Self.restore(c)
+        }
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.wanted = false
+        restore(coordinator)
+    }
+
+    private static func restore(_ c: Coordinator) {
+        for g in c.disabled { g.isEnabled = true }
+        c.disabled.removeAll()
+    }
+
+    private static func closesPage(_ g: UIGestureRecognizer) -> Bool {
+        let name = NSStringFromClass(type(of: g))
+        if name.contains("SwiftUI") || g is UIScreenEdgePanGestureRecognizer { return false }
+        return g is UIPinchGestureRecognizer || g is UIPanGestureRecognizer
+            || name.contains("Zoom") || name.contains("Transition") || name.contains("Dismiss")
     }
 }
