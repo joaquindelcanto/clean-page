@@ -171,6 +171,9 @@ struct AddPhotoBar: View {
         }
         .buttonStyle(.plain)
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .frame(maxWidth: .infinity)
         .padding(8)
         .background(.regularMaterial, in: Capsule())
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
