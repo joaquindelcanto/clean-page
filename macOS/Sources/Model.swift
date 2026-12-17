@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import ImageIO
 
 /// One photo in the list. It is a saved project: every change is written to disk (see ProjectStore), so it
 /// reopens exactly as it was left, even after quitting the app.
@@ -104,6 +105,7 @@ final class AppModel: ObservableObject {
     @Published var storageUsed: Int64 = 0      // room Clean Page's copies of the photos take
     @Published var importing = 0               // photos still being copied in
     @Published var showGuide = false        // Help > How to Use Clean Page
+    @Published var showShare = false        // the Share / Export sheet for the selected page
 
     // MARK: zoom state
     // zoom 1 = the whole image fits the view. zoomCenter is the point of the image (0...1 across and down)
@@ -264,6 +266,7 @@ final class AppModel: ObservableObject {
             let created = now.addingTimeInterval(Double(i) * 0.001)
             thumbs.async {
                 let file = ProjectStore.shared.copyOriginal(from: source, for: id)
+                let taken = Self.photoDate(source)
                 DispatchQueue.main.async {
                     self.importing -= 1
                     guard let file else {
@@ -271,12 +274,18 @@ final class AppModel: ObservableObject {
                         return
                     }
                     let item = PhotoItem(id: id, imported: source, originalFileName: file, created: created)
+                    // the defaults the naming sheet shows, kept if it's skipped: when the photo was taken, and the
+                    // media of the last piece that has one
+                    item.details.dateMade = Self.dateText(taken)
+                    item.details.media = self.lastMedia
                     self.items.append(item)
                     self.watch(item)
                     ProjectStore.shared.save(item.record)
                     self.loadThumbnail(item)
                     if self.selection == nil { self.selection = item.id }
                     if self.importing == 0 { self.updateStorageUsed() }
+                    self.namingQueue.append(item.id)
+                    self.namingTotal += 1
                 }
             }
         }
@@ -587,6 +596,118 @@ final class AppModel: ObservableObject {
         loadSession()
     }
 
+    // MARK: naming new photos
+
+    // Right after a photo is imported, a sheet asks for its name, when it was made and so on, one photo at a time.
+    @Published private(set) var namingQueue: [UUID] = []
+    private var namingTotal = 0
+
+    /// The photo waiting to be named, if any.
+    var naming: PhotoItem? {
+        for id in namingQueue { if let item = items.first(where: { $0.id == id }) { return item } }
+        return nil
+    }
+
+    private var namingLeft: Int { namingQueue.filter { id in items.contains { $0.id == id } }.count }
+
+    /// "Photo 2 of 5" while several are waiting; empty for one.
+    var namingProgress: String {
+        let left = namingLeft
+        return namingTotal > 1 && left > 0 ? "Photo \(namingTotal - left + 1) of \(namingTotal)" : ""
+    }
+
+    var namingSeveral: Bool { namingLeft > 1 }
+
+    /// Saves what was typed for a new photo and moves on to the next.
+    func finishNaming(_ item: PhotoItem, name: String, details: PageDetails) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !n.isEmpty { item.name = n }
+        item.details = details
+        nextNaming(item.id)
+    }
+
+    /// Keeps the photo's default name and details and moves on to the next.
+    func skipNaming(_ id: UUID) { nextNaming(id) }
+
+    /// Keeps the defaults for every photo still waiting.
+    func skipAllNaming() { namingQueue.removeAll(); namingTotal = 0 }
+
+    private func nextNaming(_ id: UUID) {
+        namingQueue.removeAll { $0 == id }
+        if naming == nil { namingQueue.removeAll(); namingTotal = 0 }
+    }
+
+    /// The media of the most recently added piece that has one, as the default for a new photo.
+    var lastMedia: String {
+        items.filter { !$0.details.media.trimmingCharacters(in: .whitespaces).isEmpty }
+            .max { $0.created < $1.created }?.details.media.trimmingCharacters(in: .whitespaces) ?? ""
+    }
+
+    /// When the photo was taken (from the camera's information in the file), or else when the file was last changed.
+    static func photoDate(_ url: URL) -> Date {
+        if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any],
+           let text = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            if let d = f.date(from: text) { return d }
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return attrs?[.modificationDate] as? Date ?? Date()
+    }
+
+    /// A date the way the date-made field shows it, for example "Dec 14, 2026".
+    static func dateText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMMdyyyy")
+        return f.string(from: d)
+    }
+
+    // MARK: share / export
+
+    /// Every kind of picture the Share / Export sheet offers for the selected page, made when it opens so each one's
+    /// size can be shown and sharing is instant. Nil while they're being made.
+    @Published var shareFiles: ShareFiles?
+    private var shareTicket = 0
+
+    func prepareShareFiles() {
+        shareFiles = nil
+        guard let item = selectedItem else { return }
+        shareTicket += 1
+        let ticket = shareTicket
+        let current = !isLoading && sessionItem == item.id ? session : nil
+        let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings, name = item.name, details = item.details
+        let print: PrintSpec? = settings.printSpec.isValid ? settings.printSpec : nil
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+        work.async { [weak self] in
+            try? FileManager.default.removeItem(at: dir)
+            let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            var made = ShareFiles()
+            autoreleasepool {
+                if let s = current ?? PageSession(url: url, quad: quad, rotation: rotation),
+                   let written = Engine.export(s, settings: settings, source: url, name: name, folder: folder,
+                                               instagram: true, png: true, print: print, printPDF: print != nil,
+                                               original: .prefixed, details: details, title: name) {
+                    for (i, file) in written.enumerated() {
+                        let f = ShareFile(file), last = file.lastPathComponent
+                        if i == 0 { made.main = f }
+                        else if last.hasPrefix("[ORIGINAL] ") { made.original = f }
+                        else if file.pathExtension.lowercased() == "pdf" { made.pdf = f }
+                        else if last.hasSuffix(" transparent.png") { made.png = f }
+                        else if last.hasSuffix(" 3x4 IG.jpg") { made.instagram = f }
+                        else { made.print = f }
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self, self.shareTicket == ticket else { return }
+                self.shareFiles = made
+            }
+        }
+    }
+
     // MARK: export
 
     /// Where pictures are saved unless the user chose another folder: Pictures › Clean Page.
@@ -602,7 +723,7 @@ final class AppModel: ObservableObject {
         let targets: [PhotoItem] = all ? items : (selectedItem.map { [$0] } ?? [])
         guard !targets.isEmpty, !exporting else { return }
         exporting = true
-        message = "Saving…"
+        message = "Exporting…"
         let wantPrint = printEnabled
         let wantPDF = printPDF
         let current = isLoading ? nil : session, currentID = sessionItem
@@ -639,7 +760,7 @@ final class AppModel: ObservableObject {
                     let d = done + failed, total = jobs.count, saved = ok
                     DispatchQueue.main.async {
                         job.item.status = saved ? .exported : .failed
-                        self?.message = "Saving \(d) of \(total)…"
+                        self?.message = "Exporting \(d) of \(total)…"
                     }
                 }
             }
@@ -648,8 +769,8 @@ final class AppModel: ObservableObject {
                 guard let self = self else { return }
                 self.exporting = false
                 self.lastExportFolder = folderURL
-                if f == 0 { self.message = d == 1 ? "Saved 1 photo." : "Saved \(d) photos." }
-                else { self.message = "Saved \(d). \(f) couldn't be saved." }
+                if f == 0 { self.message = d == 1 ? "Exported 1 page." : "Exported \(d) pages." }
+                else { self.message = "Exported \(d). \(f) couldn’t be exported." }
             }
         }
     }
@@ -657,4 +778,39 @@ final class AppModel: ObservableObject {
     func showLastExport() {
         if let url = lastExportFolder { NSWorkspace.shared.open(url) }
     }
+}
+
+/// One picture made for sharing or exporting, with what the Share / Export sheet shows about it.
+struct ShareFile {
+    let url: URL
+    let bytes: Int64
+    let width: Int
+    let height: Int
+
+    init(_ url: URL) {
+        self.url = url
+        bytes = ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize).map(Int64.init) ?? 0
+        var w = 0, h = 0
+        if url.pathExtension.lowercased() != "pdf", let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
+            h = props[kCGImagePropertyPixelHeight] as? Int ?? 0
+        }
+        width = w
+        height = h
+    }
+
+    /// "3024 × 4032 · 2.1 MB", or just the size when the dimensions aren't known.
+    var summary: String {
+        (width > 0 ? "\(width) × \(height) · " : "") + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+struct ShareFiles {
+    var main: ShareFile?
+    var instagram: ShareFile?
+    var png: ShareFile?
+    var print: ShareFile?
+    var pdf: ShareFile?
+    var original: ShareFile?
 }

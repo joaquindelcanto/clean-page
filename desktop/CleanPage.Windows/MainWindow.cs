@@ -18,6 +18,8 @@ public sealed class MainWindow : Window
     readonly ListBox list = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     readonly TextBlock countText = Text("", 12, true);
     readonly ContentControl body = new();
+    Button shareButton = null!;
+    bool namingShown;
     readonly Grid workArea = new();
     readonly FrameworkElement welcome;
     readonly Border banner = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(16, 8, 12, 8) };
@@ -99,7 +101,12 @@ public sealed class MainWindow : Window
         moreButton.ContextMenu = MainMenu();
         moreButton.Click += (_, _) => { moreButton.ContextMenu.PlacementTarget = moreButton; moreButton.ContextMenu.Placement = PlacementMode.Bottom; moreButton.ContextMenu.IsOpen = true; };
         var toolbar = new DockPanel { Margin = new Thickness(12, 10, 12, 10) };
-        var toolsRight = HStack(4, rotateButton, moreButton);
+        // Share / Export, with Windows' share symbol
+        var shareContent = HStack(6, new TextBlock { Text = Glyph.Share, FontFamily = IconFont, FontSize = 16, VerticalAlignment = VerticalAlignment.Center },
+                                     new TextBlock { Text = "Share / Export", VerticalAlignment = VerticalAlignment.Center });
+        shareButton = new Button { Content = shareContent, Padding = new Thickness(10, 5, 12, 6), ToolTip = "Share or export this page (Ctrl+E)" };
+        shareButton.Click += (_, _) => ShowShare();
+        var toolsRight = HStack(4, shareButton, rotateButton, moreButton);
         DockPanel.SetDock(toolsRight, Dock.Right);
         toolbar.Children.Add(toolsRight);
         viewBar.HorizontalAlignment = HorizontalAlignment.Center;
@@ -214,6 +221,7 @@ public sealed class MainWindow : Window
         }
         Item("Add Photos…", ChoosePhotos, "Ctrl+O");
         Item("Rotate", () => Model.RotateSelected(), "Ctrl+R");
+        Item("Share / Export…", ShowShare, "Ctrl+E");
         m.Items.Add(new Separator());
         Item("Zoom In", () => Model.ZoomIn(), "Ctrl++");
         Item("Zoom Out", () => Model.ZoomOut(), "Ctrl+−");
@@ -235,6 +243,7 @@ public sealed class MainWindow : Window
             {
                 case Key.O when ctrl: ChoosePhotos(); break;
                 case Key.R when ctrl: Model.RotateSelected(); break;
+                case Key.E when ctrl: ShowShare(); break;
                 case Key.OemPlus or Key.Add when ctrl: Model.ZoomIn(); break;
                 case Key.OemMinus or Key.Subtract when ctrl: Model.ZoomOut(); break;
                 case Key.D0 or Key.NumPad0 when ctrl: Model.ZoomToFit(); break;
@@ -256,6 +265,12 @@ public sealed class MainWindow : Window
         if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
         if ((c & Change.Removal) != 0 && Model.PendingRemoval != null) ConfirmRemoval();
         if ((c & Change.Update) != 0) UpdateBanner();
+        if ((c & Change.Naming) != 0 && Model.Naming != null && !namingShown)
+        {
+            namingShown = true;
+            Dispatcher.BeginInvoke(ShowNaming);
+        }
+        shareButton.IsEnabled = Model.SelectedItem != null && !Model.EditingCorners;
         body.Content = Model.Items.Count == 0 ? welcome : workArea;
 
         bool editing = Model.EditingCorners;
@@ -336,6 +351,9 @@ public sealed class MainWindow : Window
         g.MouseEnter += (_, _) => remove.Opacity = 1;
         g.MouseLeave += (_, _) => remove.Opacity = 0;
         var menu = new ContextMenu();
+        var share = new MenuItem { Header = "Share / Export…" };
+        share.Click += (_, _) => { Model.Selection = item.Id; ShowShare(); };
+        menu.Items.Add(share);
         var mi = new MenuItem { Header = "Remove from List" };
         mi.Click += (_, _) => Model.RequestRemove(item.Id);
         menu.Items.Add(mi);
@@ -380,6 +398,26 @@ public sealed class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose where to save" };
         if (dlg.ShowDialog(this) == true) Model.SetSaveFolder(dlg.FolderName);
+    }
+
+    /// Asks about each newly imported photo in turn (NamingDialog), showing it in the window behind meanwhile.
+    void ShowNaming()
+    {
+        try
+        {
+            while (Model.Naming is { } item)
+            {
+                Model.Selection = item.Id;
+                new NamingDialog(this, item).ShowDialog();
+            }
+        }
+        finally { namingShown = false; }
+    }
+
+    public void ShowShare()
+    {
+        if (Model.SelectedItem == null || Model.EditingCorners) return;
+        new ShareDialog(this).ShowDialog();
     }
 
     void ConfirmRemoval()

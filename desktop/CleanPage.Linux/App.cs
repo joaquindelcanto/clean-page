@@ -121,7 +121,8 @@ public sealed class MainWindow
     Box viewBar = null!, cornerBar = null!;
     Label printLabel = null!;
     Button zoomButton = null!;
-    Button rotateButton = null!;
+    Button rotateButton = null!, shareButton = null!;
+    bool namingShown;
     bool updatingList;
 
     public MainWindow(Adw.Application app)
@@ -230,6 +231,15 @@ public sealed class MainWindow
         header.PackEnd(MainMenuButton());
         rotateButton = IconBtn("object-rotate-left-symbolic", "Rotate the photo a quarter turn counter-clockwise (Ctrl+R)", () => Model.RotateSelected());
         header.PackEnd(rotateButton);
+        // Share / Export, with the share symbol
+        shareButton = Button.New();
+        var shareContent = Adw.ButtonContent.New();
+        shareContent.SetIconName("send-to-symbolic");
+        shareContent.SetLabel("Share / Export");
+        shareButton.SetChild(shareContent);
+        shareButton.TooltipText = "Share or export this page (Ctrl+E)";
+        shareButton.OnClicked += (_, _) => ShowShare();
+        header.PackEnd(shareButton);
 
         // the preview, with a spinner or a message on top when there is nothing to show
         var overlay = Overlay.New();
@@ -307,6 +317,7 @@ public sealed class MainWindow
         var section1 = Gio.Menu.New();
         section1.Append("Add Photos…", "win.add");
         section1.Append("Rotate", "win.rotate");
+        section1.Append("Share / Export…", "win.share");
         menu.AppendSection(null, section1);
         var section2 = Gio.Menu.New();
         section2.Append("Zoom In", "win.zoom-in");
@@ -349,6 +360,7 @@ public sealed class MainWindow
         }
         Action("add", ChoosePhotos, "<Control>o");
         Action("rotate", () => Model.RotateSelected(), "<Control>r");
+        Action("share", ShowShare, "<Control>e");
         Action("zoom-in", () => Model.ZoomIn(), "<Control>plus", "<Control>equal");
         Action("zoom-out", () => Model.ZoomOut(), "<Control>minus");
         Action("zoom-fit", () => Model.ZoomToFit(), "<Control>0");
@@ -421,6 +433,12 @@ public sealed class MainWindow
         if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
         if ((c & Change.Removal) != 0 && Model.PendingRemoval != null) ConfirmRemoval();
         if ((c & Change.Update) != 0) UpdateBanner();
+        if ((c & Change.Naming) != 0 && Model.Naming != null && !namingShown)
+        {
+            namingShown = true;
+            GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () => { ShowNaming(); return false; });
+        }
+        shareButton.Sensitive = Model.SelectedItem != null && !Model.EditingCorners;
         mainStack.SetVisibleChildName(Model.Items.Count == 0 ? "welcome" : "work");
 
         bool editing = Model.EditingCorners;
@@ -490,6 +508,7 @@ public sealed class MainWindow
         box.AddController(hover);
         // right-click menu
         var menuModel = Gio.Menu.New();
+        menuModel.Append("Share / Export…", "row.share");
         menuModel.Append("Remove from List", "row.remove");
         var popover = PopoverMenu.NewFromModel(menuModel);
         popover.SetParent(box);
@@ -498,6 +517,9 @@ public sealed class MainWindow
         var removeAction = Gio.SimpleAction.New("remove", null);
         removeAction.OnActivate += (_, _) => Model.RequestRemove(item.Id);
         group.AddAction(removeAction);
+        var shareAction = Gio.SimpleAction.New("share", null);
+        shareAction.OnActivate += (_, _) => { Model.Selection = item.Id; ShowShare(); };
+        group.AddAction(shareAction);
         box.InsertActionGroup("row", group);
         var right = GestureClick.New();
         right.Button = 3;
@@ -578,6 +600,21 @@ public sealed class MainWindow
             if (f?.GetPath() is { } p) Model.SetSaveFolder(p);
         }
         catch (GLib.GException) { }
+    }
+
+    /// Asks about each newly imported photo in turn (NamingDialog), showing it in the window behind meanwhile.
+    void ShowNaming()
+    {
+        if (Model.Naming is not { } item) { namingShown = false; return; }
+        Model.Selection = item.Id;
+        _ = new NamingDialog(this, item, () =>
+            GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () => { ShowNaming(); return false; }));
+    }
+
+    public void ShowShare()
+    {
+        if (Model.SelectedItem == null || Model.EditingCorners) return;
+        _ = new ShareDialog(this);
     }
 
     void ConfirmRemoval()

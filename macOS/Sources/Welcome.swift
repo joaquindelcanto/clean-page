@@ -54,8 +54,8 @@ struct WelcomeView: View {
                  text: "Drop photos or a whole folder here, or click Choose Photos.")
             Step(number: 2, title: "Check each one",
                  text: "The page is straightened, whitened and framed for you. Fine-tune anything on the right.")
-            Step(number: 3, title: "Save",
-                 text: "Clean copies go into Pictures › Clean Page. Your own photo files are never changed.")
+            Step(number: 3, title: "Share / Export",
+                 text: "Share the clean copies, or export them to Pictures › Clean Page or another folder. Your own photo files are never changed.")
         }
     }
 

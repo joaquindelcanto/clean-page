@@ -1,0 +1,282 @@
+using Gtk;
+using static CleanPage.Linux.Ui;
+
+namespace CleanPage.Linux;
+
+/// Asks about a newly imported photo: its name, when it was made, the media, a description and notes. The fields
+/// start with the defaults (the file's name, the photo's date, the last media used); Skip keeps them.
+/// Same wording as the Mac's NewPieceSheet (macOS/Sources/Views.swift).
+public sealed class NamingDialog
+{
+    readonly Adw.Dialog dialog = Adw.Dialog.New();
+    readonly AppModel model;
+    readonly PhotoItem item;
+    readonly Picture picture = Picture.New();
+    bool decided;
+
+    public NamingDialog(MainWindow win, PhotoItem item, System.Action closed)
+    {
+        model = win.Model;
+        this.item = item;
+        dialog.SetTitle("About This Piece");
+        dialog.SetContentWidth(640);
+
+        var d = item.Details;
+        var name = Adw.EntryRow.New();
+        name.SetTitle("Name for the saved files");
+        name.SetText(item.Name);
+        var date = Adw.EntryRow.New();
+        date.SetTitle("Date or year made");
+        date.SetText(d.DateMade);
+        var media = Adw.EntryRow.New();
+        media.SetTitle("Media");
+        media.SetText(d.Media);
+        var used = model.UsedMedia;
+        if (used.Count > 0)
+        {
+            var list = VBox(2);
+            var popover = Popover.New();
+            foreach (var m in used)
+            {
+                var b = Button.NewWithLabel(m);
+                b.AddCssClass("flat");
+                b.OnClicked += (_, _) => { media.SetText(m); popover.Popdown(); };
+                list.Append(b);
+            }
+            Margins(list, 6);
+            popover.SetChild(list);
+            var pick = MenuButton.New();
+            pick.SetIconName("pan-down-symbolic");
+            pick.AddCssClass("flat");
+            pick.Valign = Align.Center;
+            pick.TooltipText = "Media you've used before";
+            pick.SetPopover(popover);
+            media.AddSuffix(pick);
+        }
+        var group = Adw.PreferencesGroup.New();
+        group.Add(name);
+        group.Add(date);
+        group.Add(media);
+        var dateNote = Ui.Text("The date is filled in from the photo's date. Change it to when the piece was made.", "dim-label", "caption");
+        TextView about = TextView.New(), notes = TextView.New();
+        about.GetBuffer().Text = d.About;
+        notes.GetBuffer().Text = d.Notes;
+        var note = Ui.Text("The name, date, media and description are added to the saved pictures. Notes stay in Clean Page.", "dim-label", "caption");
+        var fields = VBox(10, group, dateNote, Area("Description", about), Area("Notes", notes), note);
+        fields.Hexpand = true;
+
+        picture.ContentFit = ContentFit.Contain;
+        picture.SetSizeRequest(200, 260);
+        picture.Valign = Align.Start;
+        ShowPicture();
+
+        var skip = Btn("Skip", () => { decided = true; model.SkipNaming(item.Id); dialog.Close(); });
+        skip.TooltipText = "Keep the name and details shown when the photo was added";
+        var save = Btn("Save", () =>
+        {
+            decided = true;
+            model.FinishNaming(item.Id, name.GetText(), new PageDetails(date.GetText().Trim(), media.GetText().Trim(),
+                (about.GetBuffer().Text ?? "").Trim(), (notes.GetBuffer().Text ?? "").Trim()));
+            dialog.Close();
+        }, "suggested-action");
+        var header = Adw.HeaderBar.New();
+        header.ShowStartTitleButtons = false;
+        header.ShowEndTitleButtons = false;
+        header.PackStart(skip);
+        header.PackEnd(save);
+        if (model.NamingProgress is { Length: > 0 } progress)
+        {
+            var title = Adw.WindowTitle.New("About This Piece", progress);
+            header.SetTitleWidget(title);
+        }
+
+        var body = HBox(20, picture, fields);
+        Margins(body, 18);
+        var content = VBox(0, body);
+        if (model.NamingSeveral)
+        {
+            var skipAll = Btn("Skip All", () => { decided = true; model.SkipAllNaming(); dialog.Close(); }, "flat");
+            skipAll.TooltipText = "Keep the defaults for this and the other new photos";
+            skipAll.Halign = Align.End;
+            skipAll.MarginEnd = 18; skipAll.MarginBottom = 12;
+            content.Append(skipAll);
+        }
+        var scroll = ScrolledWindow.New();
+        scroll.SetPolicy(PolicyType.Never, PolicyType.Automatic);
+        scroll.SetChild(content);
+        scroll.PropagateNaturalHeight = true;
+        var view = Adw.ToolbarView.New();
+        view.AddTopBar(header);
+        view.SetContent(scroll);
+        dialog.SetChild(view);
+        dialog.SetDefaultWidget(save);
+        name.OnEntryActivated += (_, _) => save.Activate();
+
+        model.Changed += OnModelChanged;
+        dialog.OnClosed += (_, _) =>
+        {
+            model.Changed -= OnModelChanged;
+            if (!decided) model.SkipNaming(item.Id);       // closed with Escape: keep the defaults
+            closed();
+        };
+        dialog.Present(win.Window);
+        name.GrabFocus();
+    }
+
+    static Widget Area(string title, TextView view)
+    {
+        view.WrapMode = WrapMode.WordChar;
+        view.TopMargin = 6; view.BottomMargin = 6; view.LeftMargin = 8; view.RightMargin = 8;
+        var scroll = ScrolledWindow.New();
+        scroll.SetChild(view);
+        scroll.SetPolicy(PolicyType.Never, PolicyType.Automatic);
+        scroll.SetSizeRequest(-1, 64);
+        var frame = Frame.New(null);
+        frame.SetChild(scroll);
+        var label = Ui.Text(title, "caption", "dim-label");
+        return VBox(4, label, frame);
+    }
+
+    void OnModelChanged(Change c) { if ((c & Change.Rows) != 0) ShowPicture(); }
+
+    /// The photo as it was added (its thumbnail arrives a moment after the photo).
+    void ShowPicture()
+    {
+        if (item.Thumbnail is { } t) picture.SetPaintable(MainWindow.Texture(t.Rotated(item.Rotation)));
+    }
+}
+
+/// Share / Export for the selected page, like the phone's Share screen: which pictures to make, each with its size,
+/// and where they go. With several pages, all of them can be exported at once.
+public sealed class ShareDialog
+{
+    readonly Adw.Dialog dialog = Adw.Dialog.New();
+    readonly AppModel model;
+    readonly MainWindow win;
+    readonly ToggleButton thisPage = ToggleButton.NewWithLabel("This Page"), allPages = ToggleButton.NewWithLabel("");
+    readonly Adw.ActionRow mainRow = Adw.ActionRow.New();
+    readonly Adw.SwitchRow igRow = Adw.SwitchRow.New(), pngRow = Adw.SwitchRow.New(), printRow = Adw.SwitchRow.New(), pdfRow = Adw.SwitchRow.New(),
+        originalRow = Adw.SwitchRow.New(), prefixRow = Adw.SwitchRow.New();
+    readonly Adw.PreferencesGroup files = Adw.PreferencesGroup.New();
+    readonly Adw.ActionRow folderRow = Adw.ActionRow.New();
+    readonly Button useDefault, export;
+    readonly Spinner spinner = Spinner.New();
+    bool all, syncing;
+
+    public ShareDialog(MainWindow win)
+    {
+        this.win = win;
+        model = win.Model;
+        dialog.SetTitle("Share / Export");
+        dialog.SetContentWidth(460);
+
+        var header = Adw.HeaderBar.New();
+        header.SetTitleWidget(Adw.WindowTitle.New("Share / Export", model.SelectedItem?.Name ?? ""));
+
+        allPages.SetLabel(model.ExportAllTitle);
+        allPages.SetGroup(thisPage);
+        thisPage.Active = true;
+        thisPage.OnToggled += (_, _) => { if (!syncing) { all = !thisPage.Active; Update(); } };
+        var scope = HBox(0, thisPage, allPages);
+        scope.AddCssClass("linked");
+        scope.Halign = Align.Center;
+        scope.Visible = model.Items.Count > 1;
+
+        mainRow.SetTitle("Cleaned picture");
+        files.SetHeaderSuffix(spinner);
+        files.Add(mainRow);
+        void Pref(Adw.SwitchRow row, string title, Action<bool> set)
+        {
+            row.SetTitle(title);
+            row.OnNotify += (_, a) =>
+            {
+                if (syncing || a.Pspec.GetName() != "active") return;
+                set(row.GetActive());
+                model.SavePrefs();
+                Update();
+            };
+            files.Add(row);
+        }
+        Pref(igRow, "3:4 version for Instagram", v => model.Prefs.AlsoInstagram = v);
+        Pref(pngRow, "Transparent PNG", v => model.Prefs.AlsoPNG = v);
+        Pref(printRow, "Print size version", v => model.Prefs.PrintEnabled = v);
+        Pref(pdfRow, "Also as a PDF", v => model.Prefs.PrintPDF = v);
+        Pref(originalRow, "Original photo", v => model.Prefs.AlsoOriginal = v);
+        Pref(prefixRow, "Start its name with [ORIGINAL]", v => model.Prefs.OriginalPrefix = v);
+
+        var place = Adw.PreferencesGroup.New();
+        folderRow.SetTitle("Export to");
+        var choose = Btn("Choose…", () => win.ChooseFolder());
+        choose.Valign = Align.Center;
+        useDefault = Btn("Default", () => model.SetSaveFolder(null));
+        useDefault.Valign = Align.Center;
+        useDefault.TooltipText = "Export to Pictures › Clean Page";
+        folderRow.AddSuffix(useDefault);
+        folderRow.AddSuffix(choose);
+        place.Add(folderRow);
+
+        export = Btn("Export", () => { model.Export(all); dialog.Close(); }, "suggested-action", "pill");
+        export.Halign = Align.Center;
+
+        var body = VBox(18, scope, files, place, export);
+        Margins(body, 18);
+        var scroll = ScrolledWindow.New();
+        scroll.SetPolicy(PolicyType.Never, PolicyType.Automatic);
+        scroll.SetChild(body);
+        scroll.PropagateNaturalHeight = true;
+        var view = Adw.ToolbarView.New();
+        view.AddTopBar(header);
+        view.SetContent(scroll);
+        dialog.SetChild(view);
+        dialog.SetDefaultWidget(export);
+
+        model.Changed += OnModelChanged;
+        dialog.OnClosed += (_, _) => model.Changed -= OnModelChanged;
+        model.PrepareShareFiles();
+        Update();
+        dialog.Present(win.Window);
+    }
+
+    void OnModelChanged(Change c) { if ((c & (Change.Share | Change.Preferences)) != 0) Update(); }
+
+    void Update()
+    {
+        syncing = true;
+        try
+        {
+            var p = model.Prefs;
+            igRow.SetActive(p.AlsoInstagram);
+            pngRow.SetActive(p.AlsoPNG);
+            printRow.SetActive(p.PrintEnabled);
+            pdfRow.SetActive(p.PrintPDF);
+            pdfRow.Visible = p.PrintEnabled;
+            originalRow.SetActive(p.AlsoOriginal);
+            prefixRow.SetActive(p.OriginalPrefix);
+            prefixRow.Visible = p.AlsoOriginal;
+
+            var f = model.Prepared;
+            string Size(ShareFile? file) => all || file == null ? "" : file.Summary;
+            mainRow.SetSubtitle(Size(f?.Main));
+            igRow.SetSubtitle(Size(f?.Instagram));
+            pngRow.SetSubtitle(Size(f?.Png));
+            printRow.SetSubtitle(all ? "Each piece's print size is set under Print Size." : (f?.Print?.Summary is { } s ? s + " · " : "") + model.PrintSummary);
+            pdfRow.SetSubtitle(Size(f?.Pdf) is { Length: > 0 } pdf ? pdf : "A page exactly the print size, ready for a printer or print shop");
+            originalRow.SetSubtitle(Size(f?.Original) is { Length: > 0 } o ? o : "A copy of the photo exactly as it was taken");
+            prefixRow.SetSubtitle(p.OriginalPrefix ? "Exported as “[ORIGINAL] name”" : "Exported as “name original”");
+            bool ready = all || f != null;
+            spinner.Visible = !ready;
+            spinner.Spinning = !ready;
+            if (all) files.SetDescription($"{model.Items.Count} pages.");
+            else if (f == null) files.SetDescription("Making the pictures…");
+            else
+            {
+                var chosen = model.ChosenShareFiles();
+                files.SetDescription((chosen.Count == 1 ? "1 file" : $"{chosen.Count} files") + ", " + Names.FileSize(chosen.Sum(x => x.Bytes)) + " in all.");
+            }
+            folderRow.SetSubtitle(model.DestinationNote);
+            useDefault.Visible = !string.IsNullOrEmpty(p.SaveFolder);
+            export.Sensitive = !model.Exporting && (all ? model.Items.Count > 0 : model.SelectedItem != null);
+        }
+        finally { syncing = false; }
+    }
+}

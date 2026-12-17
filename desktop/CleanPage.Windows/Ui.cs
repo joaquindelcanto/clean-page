@@ -56,7 +56,7 @@ static class Ui
     public static class Glyph
     {
         public const string Add = "", Rotate = "", More = "", ZoomIn = "", ZoomOut = "",
-            Remove = "", Sun = "", Camera = "", Fit = "", Page = "", Lock = "", Forward = "";
+            Remove = "", Sun = "", Camera = "", Fit = "", Page = "", Lock = "", Forward = "", Share = "\uE72D";
     }
 
     public static Slider Slider(double min, double max, Action<double> changed)

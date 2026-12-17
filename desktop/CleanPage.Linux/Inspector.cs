@@ -3,7 +3,7 @@ using static CleanPage.Linux.Ui;
 
 namespace CleanPage.Linux;
 
-/// The column on the right: name, framing, colour, print size and saving. Same controls and wording as the Mac's
+/// The column on the right: name, details, framing, colour, print size, and how exporting is going. Same controls and wording as the Mac's
 /// Inspector and AdjustmentsPanel (macOS/Sources/Views.swift), laid out as GNOME preference groups.
 public sealed class Inspector
 {
@@ -31,11 +31,8 @@ public sealed class Inspector
     readonly Adw.SpinRow printW = Adw.SpinRow.NewWithRange(0.5, 100, 0.25), printH = Adw.SpinRow.NewWithRange(0.5, 100, 0.25);
     readonly Adw.SwitchRow matchRow = Adw.SwitchRow.New();
     readonly Button applyAll;
-    readonly Adw.SwitchRow igRow = Adw.SwitchRow.New(), pngRow = Adw.SwitchRow.New(), printRow = Adw.SwitchRow.New(), pdfRow = Adw.SwitchRow.New(),
-        originalRow = Adw.SwitchRow.New(), prefixRow = Adw.SwitchRow.New();
     readonly Label storage = Ui.Text(""), importing = Ui.Text("");
-    readonly Adw.ActionRow folderRow = Adw.ActionRow.New();
-    readonly Button useDefault, saveAll, saveOne, openFolder;
+    readonly Button openFolder;
     readonly Label message = Ui.Text("");
     readonly Spinner spinner = Spinner.New();
 
@@ -161,52 +158,15 @@ public sealed class Inspector
 
         photoBox = VBox(18, nameGroup, aboutGroup, framingGroup, colorGroup, printGroup, settingsButtons);
 
-        // Save
-        var saveGroup = Adw.PreferencesGroup.New();
-        saveGroup.SetTitle("Save");
-        igRow.SetTitle("3:4 version for Instagram");
-        pngRow.SetTitle("Transparent PNG");
-        printRow.SetTitle("Print size version");
-        pdfRow.SetTitle("Also save as PDF");
-        pdfRow.SetSubtitle("A page exactly the print size, ready for a printer or print shop");
-        void Pref(Adw.SwitchRow row, Action<bool> set)
-        {
-            row.OnNotify += (_, a) =>
-            {
-                if (syncing || a.Pspec.GetName() != "active") return;
-                set(row.GetActive());
-                Model.SavePrefs();
-            };
-            saveGroup.Add(row);
-        }
-        Pref(igRow, v => Model.Prefs.AlsoInstagram = v);
-        Pref(pngRow, v => Model.Prefs.AlsoPNG = v);
-        Pref(printRow, v => Model.Prefs.PrintEnabled = v);
-        Pref(pdfRow, v => Model.Prefs.PrintPDF = v);
-        originalRow.SetTitle("Original photo");
-        originalRow.SetSubtitle("A copy of the photo exactly as it was taken");
-        prefixRow.SetTitle("Start its name with [ORIGINAL]");
-        Pref(originalRow, v => Model.Prefs.AlsoOriginal = v);
-        Pref(prefixRow, v => Model.Prefs.OriginalPrefix = v);
-        folderRow.SetTitle("Save to");
-        var choose = Btn("Choose…", () => win.ChooseFolder());
-        choose.Valign = Align.Center;
-        useDefault = Btn("Default", () => Model.SetSaveFolder(null));
-        useDefault.Valign = Align.Center;
-        useDefault.TooltipText = "Save in Pictures › Clean Page";
-        folderRow.AddSuffix(useDefault);
-        folderRow.AddSuffix(choose);
-        saveGroup.Add(folderRow);
-
-        saveAll = Btn("Save", () => Model.Export(all: true), "suggested-action", "pill");
-        saveOne = Btn("Save This Photo Only", () => Model.Export(all: false), "pill");
+        // How exporting is going, photos being copied in, and the room Clean Page's copies take. The choices for
+        // exporting are in the Share / Export window (Dialogs.cs).
         openFolder = Btn("Open Folder", () => { if (Model.LastExportFolder is { } f) win.OpenFolder(f); }, "flat");
         var status = HBox(6, spinner, message);
         message.Hexpand = true;
         storage.AddCssClass("dim-label");
         storage.AddCssClass("caption");
         importing.AddCssClass("caption");
-        var saveBox = VBox(10, saveGroup, saveAll, saveOne, status, openFolder, importing, storage);
+        var saveBox = VBox(10, status, openFolder, importing, storage);
 
         var all = VBox(24, photoBox, saveBox);
         Margins(all, 18);
@@ -323,24 +283,9 @@ public sealed class Inspector
                 printGroup.SetDescription(Model.PrintSummary);
                 applyAll.Visible = Model.Items.Count > 1;
             }
-            igRow.SetActive(Model.Prefs.AlsoInstagram);
-            pngRow.SetActive(Model.Prefs.AlsoPNG);
-            printRow.SetActive(Model.Prefs.PrintEnabled);
-            pdfRow.SetActive(Model.Prefs.PrintPDF);
-            pdfRow.Visible = Model.Prefs.PrintEnabled;
-            originalRow.SetActive(Model.Prefs.AlsoOriginal);
-            prefixRow.SetActive(Model.Prefs.OriginalPrefix);
-            prefixRow.Visible = Model.Prefs.AlsoOriginal;
-            prefixRow.SetSubtitle(Model.Prefs.OriginalPrefix ? "Saved as “[ORIGINAL] name”" : "Saved as “name original”");
-            folderRow.SetSubtitle(Model.DestinationNote);
-            useDefault.Visible = !string.IsNullOrEmpty(Model.Prefs.SaveFolder);
             storage.SetText(Model.StorageNote);
             importing.SetText(Model.ImportingNote);
             importing.Visible = Model.Importing > 0;
-            saveAll.SetLabel(Model.SaveAllTitle);
-            saveAll.Sensitive = !Model.Exporting && Model.Items.Count > 0;
-            saveOne.Visible = Model.Items.Count > 1;
-            saveOne.Sensitive = !Model.Exporting && Model.SelectedItem != null;
             message.SetText(Model.Message);
             message.Visible = Model.Message.Length > 0;
             spinner.Visible = Model.Exporting;

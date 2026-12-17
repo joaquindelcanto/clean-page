@@ -6,7 +6,7 @@ using static CleanPage.Windows.Ui;
 
 namespace CleanPage.Windows;
 
-/// The column on the right: name, framing, colour, print size and saving. Same controls and wording as the Mac's
+/// The column on the right: name, details, framing, colour, print size, and how exporting is going. Same controls and wording as the Mac's
 /// Inspector and AdjustmentsPanel (macOS/Sources/Views.swift), laid out as Windows 11 settings cards.
 public sealed class Inspector
 {
@@ -34,13 +34,8 @@ public sealed class Inspector
     readonly CheckBox matchBox = new() { Content = "Turn to match the artwork", ToolTip = "Uses the size sideways if the artwork is wider than it is tall" };
     readonly TextBlock printSummary = Text("", 12, true);
     readonly Button applyAll;
-    readonly CheckBox igBox = new() { Content = "3:4 version for Instagram" }, pngBox = new() { Content = "Transparent PNG" },
-                      printBox = new() { Content = "Print size version" }, pdfBox = new() { Content = "Also save as PDF", ToolTip = "A page exactly the print size, ready for a printer or print shop" },
-                      originalBox = new() { Content = "Original photo", ToolTip = "A copy of the photo exactly as it was taken" },
-                      prefixBox = new() { Content = "Start its name with [ORIGINAL]" };
     readonly TextBlock storage = Text("", 12, true), importing = Text("", 12);
-    readonly TextBlock folderNote = Text("", 12, true);
-    readonly Button useDefault, saveAll, saveOne, openFolder;
+    readonly Button openFolder;
     readonly TextBlock message = Text("", 13);
     readonly ProgressBar saving = new() { IsIndeterminate = true, Height = 4, Visibility = Visibility.Collapsed };
 
@@ -148,36 +143,15 @@ public sealed class Inspector
         printSection.Margin = new Thickness(0, 18, 0, 0);
         settingsButtons.Margin = new Thickness(0, 12, 0, 0);
 
-        // Save
-        void Pref(CheckBox box, Action<bool> set)
-        {
-            box.Click += (_, _) => { set(box.IsChecked == true); Model.SavePrefs(); };
-            box.Margin = new Thickness(0, 6, 0, 6);
-        }
-        Pref(igBox, v => Model.Prefs.AlsoInstagram = v);
-        Pref(pngBox, v => Model.Prefs.AlsoPNG = v);
-        Pref(printBox, v => Model.Prefs.PrintEnabled = v);
-        Pref(pdfBox, v => Model.Prefs.PrintPDF = v);
-        pdfBox.Margin = new Thickness(24, 0, 0, 6);
-        Pref(originalBox, v => Model.Prefs.AlsoOriginal = v);
-        Pref(prefixBox, v => Model.Prefs.OriginalPrefix = v);
-        prefixBox.Margin = new Thickness(24, 0, 0, 6);
-        useDefault = Btn("Use Default", () => Model.SetSaveFolder(null));
-        var folderButtons = HStack(6, Btn("Choose Folder…", () => win.ChooseFolder()), useDefault);
-        var folderBlock = VStack(6, folderNote, folderButtons);
-        folderBlock.Margin = new Thickness(0, 10, 0, 10);
-        var saveCard = Card(VStack(0, igBox, pngBox, printBox, pdfBox, originalBox, prefixBox), folderBlock);
-        saveAll = Btn("Save", () => Model.Export(all: true), accent: true);
-        saveOne = Btn("Save This Photo Only", () => Model.Export(all: false));
+        // What's happening: exporting, copying photos in, and the room Clean Page's copies take. The choices
+        // for exporting are in the Share / Export window (Dialogs.cs).
         openFolder = Btn("Show in File Explorer", () => { if (Model.LastExportFolder is { } f) Open(f); });
-        foreach (var b in new[] { saveAll, saveOne }) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Padding = new Thickness(12, 8, 12, 9); }
         openFolder.HorizontalAlignment = HorizontalAlignment.Left;
         storage.Margin = new Thickness(0, 10, 0, 0);
-        var savePanel = VStack(8, Heading("Save"), saveCard, saveAll, saveOne, saving, message, openFolder, importing, storage);
-        saveAll.Margin = new Thickness(0, 12, 0, 0);
+        var savePanel = VStack(8, saving, message, openFolder, importing, storage);
 
         var all = VStack(0, photoPanel, savePanel);
-        savePanel.Margin = new Thickness(0, 28, 0, 0);
+        savePanel.Margin = new Thickness(0, 20, 0, 0);
         all.Margin = new Thickness(18, 16, 22, 24);
         Root = all;
     }
@@ -215,24 +189,9 @@ public sealed class Inspector
                 printSummary.Text = Model.PrintSummary;
                 applyAll.Visibility = Model.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             }
-            igBox.IsChecked = Model.Prefs.AlsoInstagram;
-            pngBox.IsChecked = Model.Prefs.AlsoPNG;
-            printBox.IsChecked = Model.Prefs.PrintEnabled;
-            pdfBox.IsChecked = Model.Prefs.PrintPDF;
-            pdfBox.Visibility = Model.Prefs.PrintEnabled ? Visibility.Visible : Visibility.Collapsed;
-            originalBox.IsChecked = Model.Prefs.AlsoOriginal;
-            prefixBox.IsChecked = Model.Prefs.OriginalPrefix;
-            prefixBox.Visibility = Model.Prefs.AlsoOriginal ? Visibility.Visible : Visibility.Collapsed;
-            prefixBox.ToolTip = Model.Prefs.OriginalPrefix ? "Saved as “[ORIGINAL] name”" : "Saved as “name original”";
-            folderNote.Text = Model.DestinationNote;
-            useDefault.Visibility = string.IsNullOrEmpty(Model.Prefs.SaveFolder) ? Visibility.Collapsed : Visibility.Visible;
             storage.Text = Model.StorageNote;
             importing.Text = Model.ImportingNote;
             importing.Visibility = Model.Importing > 0 ? Visibility.Visible : Visibility.Collapsed;
-            saveAll.Content = Model.SaveAllTitle;
-            saveAll.IsEnabled = !Model.Exporting && Model.Items.Count > 0;
-            saveOne.Visibility = Model.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            saveOne.IsEnabled = !Model.Exporting && Model.SelectedItem != null;
             message.Text = Model.Message;
             message.Visibility = Model.Message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             saving.Visibility = Model.Exporting ? Visibility.Visible : Visibility.Collapsed;

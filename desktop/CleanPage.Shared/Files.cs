@@ -217,3 +217,120 @@ public static class Names
         return n.Length == 0 ? BaseName(fallbackPath) : n;
     }
 }
+
+/// What can be read from a photo file without opening the whole picture.
+public static class PhotoFile
+{
+    /// When the photo was taken (EXIF DateTimeOriginal in a JPEG), or else when the file was last changed.
+    public static DateTime Taken(string path)
+    {
+        try
+        {
+            using var f = File.OpenRead(path);
+            var head = new byte[Math.Min(f.Length, 256 * 1024)];
+            int n = f.Read(head, 0, head.Length);
+            if (ExifDate(head.AsSpan(0, n)) is DateTime d) return d;
+        }
+        catch { }
+        try { return File.GetLastWriteTime(path); } catch { return DateTime.Now; }
+    }
+
+    /// A date the way the date-made field shows it, for example "Dec 14, 2026".
+    public static string DateText(DateTime d) => d.ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
+
+    static DateTime? ExifDate(ReadOnlySpan<byte> b)
+    {
+        if (b.Length < 4 || b[0] != 0xFF || b[1] != 0xD8) return null;
+        int i = 2;
+        while (i + 4 <= b.Length && b[i] == 0xFF)
+        {
+            int marker = b[i + 1], len = (b[i + 2] << 8) | b[i + 3];
+            if (marker == 0xDA || len < 2) break;                                     // the picture data starts
+            if (marker == 0xE1 && i + 2 + len <= b.Length && len > 8 && b.Slice(i + 4, 6).SequenceEqual("Exif\0\0"u8))
+                return TiffDate(b.Slice(i + 10, len - 8));
+            i += 2 + len;
+        }
+        return null;
+    }
+
+    static DateTime? TiffDate(ReadOnlySpan<byte> t)
+    {
+        if (t.Length < 8) return null;
+        bool le = t[0] == (byte)'I';
+        int U16(ReadOnlySpan<byte> s, int o) => o + 2 > s.Length ? -1 : le ? s[o] | (s[o + 1] << 8) : (s[o] << 8) | s[o + 1];
+        long U32(ReadOnlySpan<byte> s, int o) => o + 4 > s.Length ? -1 : le
+            ? s[o] | (s[o + 1] << 8) | (s[o + 2] << 16) | ((long)s[o + 3] << 24)
+            : ((long)s[o] << 24) | (s[o + 1] << 16) | (s[o + 2] << 8) | s[o + 3];
+        // finds a tag in the directory at `dir`: (value or offset)
+        long Find(ReadOnlySpan<byte> s, long dir, int tag)
+        {
+            int count = U16(s, (int)dir);
+            for (int k = 0; k < count && count > 0; k++)
+            {
+                int e = (int)dir + 2 + 12 * k;
+                if (U16(s, e) == tag) return U32(s, e + 8);
+            }
+            return -1;
+        }
+        DateTime? Parse(ReadOnlySpan<byte> s, long off)
+        {
+            if (off < 0 || off + 19 > s.Length) return null;
+            string text = Encoding.ASCII.GetString(s.Slice((int)off, 19));
+            return DateTime.TryParseExact(text, "yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+        }
+        long ifd0 = U32(t, 4);
+        if (ifd0 < 8 || ifd0 >= t.Length) return null;
+        long exif = Find(t, ifd0, 0x8769);
+        if (exif > 0 && exif < t.Length && Parse(t, Find(t, exif, 0x9003)) is DateTime taken) return taken;
+        return Parse(t, Find(t, ifd0, 0x0132));
+    }
+
+    /// The width and height of a JPEG or PNG, read from its header; (0, 0) for anything else.
+    public static (int Width, int Height) PixelSize(string path)
+    {
+        try
+        {
+            using var f = File.OpenRead(path);
+            var b = new byte[Math.Min(f.Length, 512 * 1024)];
+            int n = f.Read(b, 0, b.Length);
+            var s = b.AsSpan(0, n);
+            if (n > 24 && s[0] == 0x89 && s[1] == (byte)'P')
+                return ((s[16] << 24) | (s[17] << 16) | (s[18] << 8) | s[19], (s[20] << 24) | (s[21] << 16) | (s[22] << 8) | s[23]);
+            if (n > 4 && s[0] == 0xFF && s[1] == 0xD8)
+            {
+                int i = 2;
+                while (i + 9 < n && s[i] == 0xFF)
+                {
+                    int marker = s[i + 1], len = (s[i + 2] << 8) | s[i + 3];
+                    if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)
+                        return ((s[i + 7] << 8) | s[i + 8], (s[i + 5] << 8) | s[i + 6]);
+                    if (len < 2) break;
+                    i += 2 + len;
+                }
+            }
+        }
+        catch { }
+        return (0, 0);
+    }
+}
+
+/// One picture made for sharing or exporting, with what the Share / Export window shows about it.
+public sealed record ShareFile(string Path, long Bytes, int Width, int Height)
+{
+    public static ShareFile Of(string path)
+    {
+        long bytes = 0;
+        try { bytes = new FileInfo(path).Length; } catch { }
+        var (w, h) = PhotoFile.PixelSize(path);
+        return new ShareFile(path, bytes, w, h);
+    }
+
+    /// "3024 × 4032 · 2.1 MB", or just the size when the dimensions aren't known.
+    public string Summary => (Width > 0 ? $"{Width} × {Height} · " : "") + Names.FileSize(Bytes);
+}
+
+/// Every kind of picture the Share / Export window offers for one page.
+public sealed class ShareFiles
+{
+    public ShareFile? Main, Instagram, Png, Print, Pdf, Original;
+}

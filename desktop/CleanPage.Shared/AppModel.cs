@@ -78,6 +78,8 @@ public enum Change
     Preferences = 2048,
     Update = 4096,      // a newer version was found
     Storage = 8192,     // photos being copied in, or the room they take, changed
+    Naming = 16384,     // a newly imported photo is waiting to be named, or that's done
+    Share = 32768,      // the Share / Export window's pictures are ready (or being made)
 }
 
 public enum RemovalKind { One, All }
@@ -296,6 +298,9 @@ public sealed class AppModel
                         return;
                     }
                     var item = new PhotoItem(id, source, file, store.Folder(id), created);
+                    // the defaults the naming window shows, kept if it's skipped: when the photo was taken, and
+                    // the media of the last piece that has one
+                    item.Details = item.Details with { DateMade = PhotoFile.DateText(PhotoFile.Taken(source)), Media = LastMedia };
                     Items.Add(item);
                     Watch(item);
                     store.Save(item.Record);
@@ -303,6 +308,9 @@ public sealed class AppModel
                     Notify(Change.Items | Change.Storage);
                     if (selection == null) Selection = item.Id;
                     if (Importing == 0) UpdateStorageUsed();
+                    namingQueue.Add(item.Id);
+                    namingTotal++;
+                    Notify(Change.Naming);
                 });
             });
         }
@@ -488,6 +496,61 @@ public sealed class AppModel
         item.Details = change(item.Details);
     }
 
+    // MARK: naming new photos
+
+    // Right after a photo is imported, a window asks for its name, when it was made and so on, one photo at a time.
+    readonly List<Guid> namingQueue = new();
+    int namingTotal;
+
+    /// The photo waiting to be named, if any.
+    public PhotoItem? Naming => namingQueue.Select(id => Items.FirstOrDefault(i => i.Id == id)).FirstOrDefault(i => i != null);
+
+    /// "Photo 2 of 5" while several are waiting; empty for one.
+    public string NamingProgress
+    {
+        get
+        {
+            int left = namingQueue.Count(id => Items.Any(i => i.Id == id));
+            return namingTotal > 1 && left > 0 ? $"Photo {namingTotal - left + 1} of {namingTotal}" : "";
+        }
+    }
+
+    public bool NamingSeveral => namingQueue.Count(id => Items.Any(i => i.Id == id)) > 1;
+
+    /// Saves what was typed for a new photo and moves on to the next.
+    public void FinishNaming(Guid id, string name, PageDetails details)
+    {
+        if (Items.FirstOrDefault(i => i.Id == id) is { } item)
+        {
+            if (name.Trim().Length > 0) item.Name = name.Trim();
+            item.Details = details;
+        }
+        NextNaming(id);
+        Notify(Change.Item | Change.Rows);
+    }
+
+    /// Keeps the photo's default name and details and moves on to the next.
+    public void SkipNaming(Guid id) => NextNaming(id);
+
+    /// Keeps the defaults for every photo still waiting.
+    public void SkipAllNaming()
+    {
+        namingQueue.Clear();
+        namingTotal = 0;
+        Notify(Change.Naming);
+    }
+
+    void NextNaming(Guid id)
+    {
+        namingQueue.Remove(id);
+        if (Naming == null) { namingQueue.Clear(); namingTotal = 0; }
+        Notify(Change.Naming);
+    }
+
+    /// The media of the most recently added piece that has one, as the default for a new photo.
+    public string LastMedia => Items.Where(i => i.Details.Media.Trim().Length > 0).OrderByDescending(i => i.Created)
+        .Select(i => i.Details.Media.Trim()).FirstOrDefault() ?? "";
+
     /// Media already used on other photos, most used first, for suggestions while typing.
     public List<string> UsedMedia => Items.Select(i => i.Details.Media.Trim()).Where(m => m.Length > 0)
         .GroupBy(m => m, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Select(g => g.First()).ToList();
@@ -651,7 +714,7 @@ public sealed class AppModel
         var targets = all ? Items.ToList() : (SelectedItem is { } sel ? new List<PhotoItem> { sel } : new());
         if (targets.Count == 0 || Exporting) return;
         Exporting = true;
-        Message = "Saving…";
+        Message = "Exporting…";
         Notify(Change.Exporting | Change.Message);
         bool wantPrint = Prefs.PrintEnabled, wantPDF = Prefs.PrintPDF, instagram = Prefs.AlsoInstagram, png = Prefs.AlsoPNG;
         bool? original = Prefs.AlsoOriginal ? Prefs.OriginalPrefix : null;
@@ -692,7 +755,7 @@ public sealed class AppModel
                 post(() =>
                 {
                     job.Item.Status = saved ? PhotoItem.State.Exported : PhotoItem.State.Failed;
-                    Message = $"Saving {d} of {total}…";
+                    Message = $"Exporting {d} of {total}…";
                     Notify(Change.Rows | Change.Message);
                 });
             }
@@ -701,13 +764,75 @@ public sealed class AppModel
             {
                 Exporting = false;
                 LastExportFolder = lastFolder;
-                Message = ff == 0 ? (dd == 1 ? "Saved 1 photo." : $"Saved {dd} photos.") : $"Saved {dd}. {ff} couldn't be saved.";
+                Message = ff == 0 ? (dd == 1 ? "Exported 1 page." : $"Exported {dd} pages.") : $"Exported {dd}. {ff} couldn’t be exported.";
                 Notify(Change.Exporting | Change.Message);
             });
         });
     }
 
-    public string SaveAllTitle => Items.Count == 1 ? "Save Photo" : $"Save All {Items.Count} Photos";
+    /// Every kind of picture the Share / Export window offers for the selected page, made when it opens so each
+    /// one's size can be shown. Null while they're being made.
+    public ShareFiles? Prepared { get; private set; }
+    int shareTicket;
+
+    public void PrepareShareFiles()
+    {
+        Prepared = null;
+        Notify(Change.Share);
+        if (SelectedItem is not { } item) return;
+        int ticket = ++shareTicket;
+        var current = sessionItem == item.Id ? Session : null;
+        var job = (item.Path, item.Quad, item.Rotation, item.Settings, item.Name, item.Details);
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Clean Page Share");
+        work.Add(() =>
+        {
+            var made = new ShareFiles();
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            string folder = System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N"));
+            PageSession? s = current;
+            bool own = s == null;
+            try
+            {
+                s ??= PageSession.Open(Codec, job.Path, job.Quad, job.Rotation);
+                var spec = job.Settings.PrintSpec;
+                if (s != null && Engine.Export(Codec, s, job.Settings, job.Path, job.Name, folder, true, true,
+                                               spec.IsValid ? spec : null, spec.IsValid, true, job.Details, job.Name) is { } files)
+                {
+                    for (int i = 0; i < files.Count; i++)
+                    {
+                        string f = files[i], file = System.IO.Path.GetFileName(f);
+                        var sf = ShareFile.Of(f);
+                        if (i == 0) made.Main = sf;
+                        else if (file.StartsWith("[ORIGINAL] ")) made.Original = sf;
+                        else if (file.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) made.Pdf = sf;
+                        else if (file.EndsWith(" transparent.png")) made.Png = sf;
+                        else if (file.EndsWith(" 3x4 IG.jpg")) made.Instagram = sf;
+                        else made.Print = sf;
+                    }
+                }
+            }
+            catch (Exception e) { Console.Error.WriteLine(e); }
+            finally { if (own) s?.Dispose(); }
+            post(() =>
+            {
+                if (ticket != shareTicket) return;
+                Prepared = made;
+                Notify(Change.Share);
+            });
+        });
+    }
+
+    /// The files the chosen options add up to, for the selected page.
+    public List<ShareFile> ChosenShareFiles()
+    {
+        if (Prepared is not { } f) return new();
+        return new[] { f.Main, Prefs.AlsoInstagram ? f.Instagram : null, Prefs.AlsoPNG ? f.Png : null,
+                       Prefs.PrintEnabled ? f.Print : null, Prefs.PrintEnabled && Prefs.PrintPDF ? f.Pdf : null,
+                       Prefs.AlsoOriginal ? f.Original : null }
+            .Where(x => x != null).Select(x => x!).ToList();
+    }
+
+    public string ExportAllTitle => $"All {Items.Count} Pages";
 
     /// Where pictures are saved unless the user chose another folder: Pictures/Clean Page.
     public static string DefaultSaveFolder
@@ -732,8 +857,8 @@ public sealed class AppModel
     }
 
     public string DestinationNote => string.IsNullOrEmpty(Prefs.SaveFolder)
-        ? "Saved in Pictures › Clean Page."
-        : "Saved in “" + System.IO.Path.GetFileName(Prefs.SaveFolder.TrimEnd(System.IO.Path.DirectorySeparatorChar)) + "”.";
+        ? "Exported to Pictures › Clean Page."
+        : "Exported to “" + System.IO.Path.GetFileName(Prefs.SaveFolder.TrimEnd(System.IO.Path.DirectorySeparatorChar)) + "”.";
 
     // MARK: updates
 

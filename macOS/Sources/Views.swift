@@ -24,6 +24,9 @@ struct CleanPageApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Add Photos…") { model.showOpenPanel() }
                     .keyboardShortcut("o", modifiers: .command)
+                Button("Share / Export…") { model.showShare = true }
+                    .keyboardShortcut("e", modifiers: .command)
+                    .disabled(model.selectedItem == nil)
             }
             CommandGroup(after: .sidebar) {
                 Divider()
@@ -74,6 +77,15 @@ struct ContentView: View {
                 }
                 .help("Add photos of your artwork")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    model.showShare = true
+                } label: {
+                    Label("Share / Export", systemImage: "square.and.arrow.up")
+                }
+                .help("Share or export this page (⌘E)")
+                .disabled(model.selectedItem == nil)
+            }
         }
         .dropDestination(for: URL.self) { urls, _ in
             model.add(urls: urls)
@@ -94,6 +106,24 @@ struct ContentView: View {
                 .environmentObject(model)
                 .frame(width: 740, height: 680)
         }
+        .sheet(isPresented: $model.showShare) {
+            ShareExportSheet()
+                .environmentObject(model)
+        }
+        .sheet(item: namingShown) { item in
+            NewPieceSheet(item: item)
+                .environmentObject(model)
+        }
+        .onChange(of: model.naming?.id) { id in
+            if let id { model.selection = id }     // show the new photo behind the sheet
+        }
+    }
+
+    /// The new photo waiting to be named. Closing the sheet any other way than its buttons keeps the defaults.
+    private var namingShown: Binding<PhotoItem?> {
+        Binding(get: { model.naming }, set: { new in
+            if new == nil, let item = model.naming { model.skipNaming(item.id) }
+        })
     }
 }
 
@@ -102,7 +132,8 @@ struct Sidebar: View {
 
     var body: some View {
         List(model.items, selection: $model.selection) { item in
-            PhotoRow(item: item) { model.requestRemove(item.id) }
+            PhotoRow(item: item, onRemove: { model.requestRemove(item.id) },
+                     onShare: { model.selection = item.id; model.showShare = true })
         }
         .onDeleteCommand { model.requestRemoveSelected() }
         .safeAreaInset(edge: .bottom) {
@@ -128,6 +159,7 @@ struct Sidebar: View {
 struct PhotoRow: View {
     @ObservedObject var item: PhotoItem
     let onRemove: () -> Void
+    var onShare: () -> Void = {}
     @State private var hovering = false
 
     var body: some View {
@@ -178,6 +210,7 @@ struct PhotoRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {
+            Button("Share / Export…", action: onShare)
             Button("Remove from List", action: onRemove)
         }
     }
@@ -332,11 +365,6 @@ struct LabeledSlider: View {
 
 struct Inspector: View {
     @EnvironmentObject var model: AppModel
-    @AppStorage("alsoInstagram") private var alsoInstagram = true
-    @AppStorage("alsoPNG") private var alsoPNG = false
-    @AppStorage("alsoOriginal") private var alsoOriginal = false
-    @AppStorage("originalPrefix") private var originalPrefix = true
-    @AppStorage("saveFolder") private var saveFolderPath = ""      // empty = Pictures › Clean Page; the last folder chosen is kept
 
     var body: some View {
         ScrollView {
@@ -346,64 +374,16 @@ struct Inspector: View {
                         .id(item.id)
                     Divider()
                 }
-                exportPanel
+                statusPanel
             }
             .padding(16)
         }
     }
 
-    private var exportPanel: some View {
+    /// How exporting is going, photos being copied in, and the room Clean Page's copies take. The choices for
+    /// exporting are in the Share / Export sheet.
+    private var statusPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Save").font(.headline)
-            Toggle("3:4 version for Instagram", isOn: $alsoInstagram)
-            Toggle("Transparent PNG", isOn: $alsoPNG)
-            Toggle("Print size version", isOn: $model.printEnabled)
-            if model.printEnabled {
-                Toggle("Also save as PDF", isOn: $model.printPDF)
-                    .padding(.leading, 20)
-                    .help("A PDF page exactly the print size, ready to send to a printer or print shop")
-                Text("Each piece's print size is set under Print Size above.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Toggle("Original photo", isOn: $alsoOriginal)
-                .help("A copy of the photo exactly as it was taken")
-            if alsoOriginal {
-                Toggle("Start its name with [ORIGINAL]", isOn: $originalPrefix)
-                    .padding(.leading, 20)
-                    .help(originalPrefix ? "Saved as “[ORIGINAL] name”" : "Saved as “name original”")
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: destinationNote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button("Choose Folder…") { chooseFolder() }
-                    if !saveFolderPath.isEmpty {
-                        Button("Use Default") { saveFolderPath = "" }
-                    }
-                }
-                .controlSize(.small)
-            }
-            Button {
-                model.export(all: true, instagram: alsoInstagram, png: alsoPNG, folder: saveFolder, original: alsoOriginal, originalPrefix: originalPrefix)
-            } label: {
-                Text(verbatim: saveAllTitle)
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(model.exporting || model.items.isEmpty)
-            if model.items.count > 1 {
-                Button {
-                    model.export(all: false, instagram: alsoInstagram, png: alsoPNG, folder: saveFolder, original: alsoOriginal, originalPrefix: originalPrefix)
-                } label: {
-                    Text("Save This Photo Only").frame(maxWidth: .infinity)
-                }
-                .disabled(model.exporting || model.selectedItem == nil)
-            }
             if !model.message.isEmpty {
                 HStack(spacing: 6) {
                     if model.exporting { ProgressView().controlSize(.small) }
@@ -425,25 +405,142 @@ struct Inspector: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
         }
+    }
+
+    private var storageNote: String {
+        "Clean Page keeps its own copy of each photo: " + ByteCountFormatter.string(fromByteCount: model.storageUsed, countStyle: .file) + " in all."
+    }
+}
+
+/// Share / Export for the selected page, like the phone's Share screen: which pictures to make, each with its pixel
+/// size and file size, then Share… (AirDrop, Mail, Messages and so on) or Export to a folder. With several pages,
+/// all of them can be exported at once.
+struct ShareExportSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("alsoInstagram") private var alsoInstagram = true
+    @AppStorage("alsoPNG") private var alsoPNG = false
+    @AppStorage("alsoOriginal") private var alsoOriginal = false
+    @AppStorage("originalPrefix") private var originalPrefix = true
+    @AppStorage("saveFolder") private var saveFolderPath = ""      // empty = Pictures › Clean Page; the last folder chosen is kept
+    @State private var allPages = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Share / Export").font(.title2.bold())
+                Text(verbatim: allPages ? "All \(model.items.count) pages" : (model.selectedItem?.name ?? ""))
+                    .foregroundStyle(.secondary)
+            }
+            if model.items.count > 1 {
+                Picker("", selection: $allPages) {
+                    Text("This Page").tag(false)
+                    Text(verbatim: "All \(model.items.count) Pages").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    row(Toggle("Cleaned picture", isOn: .constant(true)).disabled(true), model.shareFiles?.main)
+                    row(Toggle("3:4 version for Instagram", isOn: $alsoInstagram), model.shareFiles?.instagram)
+                    row(Toggle("Transparent PNG", isOn: $alsoPNG), model.shareFiles?.png)
+                    row(Toggle("Print size version", isOn: $model.printEnabled), model.shareFiles?.print)
+                    if model.printEnabled {
+                        row(Toggle("Also as a PDF", isOn: $model.printPDF)
+                                .help("A PDF page exactly the print size, ready to send to a printer or print shop"),
+                            model.shareFiles?.pdf)
+                            .padding(.leading, 20)
+                        Text(verbatim: allPages ? "Each piece's print size is set under Print Size." : model.printSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 20)
+                    }
+                    row(Toggle("Original photo", isOn: $alsoOriginal).help("A copy of the photo exactly as it was taken"),
+                        model.shareFiles?.original)
+                    if alsoOriginal {
+                        Toggle("Start its name with [ORIGINAL]", isOn: $originalPrefix)
+                            .padding(.leading, 20)
+                            .help(originalPrefix ? "Exported as “[ORIGINAL] name”" : "Exported as “name original”")
+                    }
+                }
+                .padding(6)
+            }
+            HStack(spacing: 6) {
+                if !allPages && model.shareFiles == nil { ProgressView().controlSize(.small) }
+                Text(verbatim: totalNote).font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: destinationNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Choose Folder…") { chooseFolder() }
+                    if !saveFolderPath.isEmpty {
+                        Button("Use Default") { saveFolderPath = "" }
+                    }
+                }
+                .controlSize(.small)
+            }
+            HStack {
+                if !allPages {
+                    ShareLink(items: chosenFiles.map(\.url)) {
+                        Label("Share…", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(chosenFiles.isEmpty)
+                    .help("Send the pictures with AirDrop, Mail, Messages and more")
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Export") {
+                    model.export(all: allPages, instagram: alsoInstagram, png: alsoPNG, folder: saveFolder,
+                                 original: alsoOriginal, originalPrefix: originalPrefix)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.exporting || (allPages ? model.items.isEmpty : model.selectedItem == nil))
+            }
+        }
+        .padding(22)
+        .frame(width: 460)
+        .onAppear { model.prepareShareFiles() }
+    }
+
+    private func row<T: View>(_ toggle: T, _ file: ShareFile?) -> some View {
+        HStack {
+            toggle
+            Spacer(minLength: 12)
+            if !allPages, let file {
+                Text(verbatim: file.summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+
+    /// The pictures the switches add up to, for this page.
+    private var chosenFiles: [ShareFile] {
+        guard let f = model.shareFiles else { return [] }
+        return [f.main, alsoInstagram ? f.instagram : nil, alsoPNG ? f.png : nil, model.printEnabled ? f.print : nil,
+                model.printEnabled && model.printPDF ? f.pdf : nil, alsoOriginal ? f.original : nil].compactMap { $0 }
+    }
+
+    private var totalNote: String {
+        if allPages { return "\(model.items.count) pages." }
+        guard model.shareFiles != nil else { return "Making the pictures…" }
+        let files = chosenFiles
+        return (files.count == 1 ? "1 file" : "\(files.count) files") + ", "
+            + ByteCountFormatter.string(fromByteCount: files.reduce(0) { $0 + $1.bytes }, countStyle: .file) + " in all."
     }
 
     private var saveFolder: URL {
         saveFolderPath.isEmpty ? AppModel.defaultSaveFolder : URL(fileURLWithPath: saveFolderPath, isDirectory: true)
     }
 
-    private var storageNote: String {
-        "Clean Page keeps its own copy of each photo: " + ByteCountFormatter.string(fromByteCount: model.storageUsed, countStyle: .file) + " in all."
-    }
-
-    private var saveAllTitle: String {
-        model.items.count == 1 ? "Save Photo" : "Save All " + String(model.items.count) + " Photos"
-    }
-
     private var destinationNote: String {
-        if saveFolderPath.isEmpty { return "Saved in Pictures › " + ProjectStore.dataFolderName + "." }
-        return "Saved in “" + saveFolder.lastPathComponent + "”."
+        if saveFolderPath.isEmpty { return "Exported to Pictures › " + ProjectStore.dataFolderName + "." }
+        return "Exported to “" + saveFolder.lastPathComponent + "”."
     }
 
     private func chooseFolder() {
@@ -455,6 +552,109 @@ struct Inspector: View {
         panel.prompt = "Choose"
         panel.directoryURL = saveFolder
         if panel.runModal() == .OK, let url = panel.url { saveFolderPath = url.path }
+    }
+}
+
+/// Asks about a newly imported photo: its name, when it was made, the media, a description and notes. The fields
+/// start with the defaults (the file's name, the photo's date, the last media used); Skip keeps them.
+struct NewPieceSheet: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var item: PhotoItem
+    @State private var name = ""
+    @State private var dateMade = ""
+    @State private var media = ""
+    @State private var about = ""
+    @State private var notes = ""
+    @FocusState private var nameFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("About This Piece").font(.title2.bold())
+                if !model.namingProgress.isEmpty {
+                    Text(verbatim: model.namingProgress).foregroundStyle(.secondary)
+                }
+            }
+            HStack(alignment: .top, spacing: 20) {
+                ZStack {
+                    Color.gray.opacity(0.12)
+                    if let t = item.thumbnail {
+                        Image(decorative: t, scale: 1).resizable().scaledToFit()
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(width: 200, height: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Name for the saved files", text: $name)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($nameFocused)
+                    VStack(alignment: .leading, spacing: 3) {
+                        TextField("Date or year made", text: $dateMade)
+                            .textFieldStyle(.roundedBorder)
+                        Text("Filled in from the photo's date. Change it to when the piece was made.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 4) {
+                        TextField("Media", text: $media)
+                            .textFieldStyle(.roundedBorder)
+                        let used = model.usedMedia.filter { $0.caseInsensitiveCompare(media) != .orderedSame }
+                        if !used.isEmpty {
+                            Menu {
+                                ForEach(used, id: \.self) { m in Button(m) { media = m } }
+                            } label: {
+                                Image(systemName: "chevron.down")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Media you've used before")
+                        }
+                    }
+                    TextField("Description", text: $about, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(2...6)
+                    TextField("Notes", text: $notes, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(2...4)
+                    Text("The name, date, media and description are added to the saved pictures. Notes stay in Clean Page.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(width: 340)
+            }
+            HStack {
+                if model.namingSeveral {
+                    Button("Skip All") { model.skipAllNaming() }
+                        .help("Keep the defaults for this and the other new photos")
+                }
+                Spacer()
+                Button("Skip") { model.skipNaming(item.id) }
+                    .keyboardShortcut(.cancelAction)
+                    .help("Keep the name and details shown when the photo was added")
+                Button("Save") {
+                    model.finishNaming(item, name: name, details: PageDetails(
+                        dateMade: dateMade.trimmingCharacters(in: .whitespacesAndNewlines),
+                        media: media.trimmingCharacters(in: .whitespacesAndNewlines),
+                        about: about.trimmingCharacters(in: .whitespacesAndNewlines),
+                        notes: notes.trimmingCharacters(in: .whitespacesAndNewlines)))
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .onAppear {
+            name = item.name
+            dateMade = item.details.dateMade
+            media = item.details.media
+            about = item.details.about
+            notes = item.details.notes
+            nameFocused = true
+        }
     }
 }
 
