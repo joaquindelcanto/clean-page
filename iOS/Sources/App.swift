@@ -111,6 +111,15 @@ struct PhoneRootView: View {
                     .transition(.identity)
             }
         }
+        .overlay(alignment: .bottom) {
+            if UserDefaults.standard.bool(forKey: "CPAnimate") {
+                Text(model.pageDebug + " · progress \(String(format: "%.2f", model.pageProgress)) · flying \(model.flight != nil)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .padding(4)
+                    .background(.yellow)
+                    .padding(.bottom, 90)
+            }
+        }
         .allowsHitTesting(model.flight == nil)
         .onChange(of: model.selection) { _, id in
             if let id, model.pageShown == nil { model.openPage(id) }

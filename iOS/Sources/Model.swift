@@ -146,6 +146,7 @@ final class AppModel: ObservableObject {
     var cellFrames: [UUID: CGRect] = [:]             // where each grid square is on screen
     var previewFrame: CGRect = .zero                 // where the editor's picture area is on screen
     var pictureFrame: CGRect = .zero                 // where the editor's picture is drawn (zoom included)
+    @Published var pageDebug = ""                    // what the last open/close did (shown only with -CPAnimate)
     private var nameAfterCamera: PhotoItem?
 
     // What the Share sheet makes. Kept between launches.

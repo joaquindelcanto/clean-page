@@ -34,6 +34,7 @@ extension AppModel {
         if let image, let grid = cellFrames[id], grid.width > 0 {
             flight = PageFlight(id: id, image: image, gridRect: grid, pageRect: pageRect(for: image.size) ?? grid)
         }
+        pageDebug = "open: image \(image != nil), cell \(cellFrames[id].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "none"), cells \(cellFrames.count), flight \(flight != nil)"
         // A moment later the page has been laid out, so the picture's place on it is known exactly, and the
         // travelling picture has been drawn once in its grid square. (Started at once, SwiftUI would add the
         // travelling picture already at the end of its journey, faded in.)
@@ -62,6 +63,7 @@ extension AppModel {
             page = page.offsetBy(dx: pageDrag, dy: 0)
             flight = PageFlight(id: id, image: image, gridRect: grid, pageRect: page)
         }
+        pageDebug = "close: flight \(flight != nil), page \(Int(pictureFrame.width))x\(Int(pictureFrame.height))"
         // as when opening: the travelling picture is drawn once where it starts before it moves
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
             withAnimation(Self.pageSpring, completionCriteria: .removed) {
