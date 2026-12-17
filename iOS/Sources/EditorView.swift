@@ -32,17 +32,10 @@ private struct PhoneEditor: View {
             // With a panel open, a close button sits at the left of this row and the view switcher shares the
             // row with it. The Print Size panel shows the print version itself, so no view switcher there.
             HStack(spacing: 10) {
-                if let open = tool {
-                    Button { toggle(open) } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 34, height: 32)
-                            .background(Color(.secondarySystemGroupedBackground), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Close panel")
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                if tool != nil {
+                    // room for the panel's close button, which belongs to the panel (below) so it rises and
+                    // falls with it
+                    Color.clear.frame(width: 34, height: 32)
                 }
                 if tool != .print {
                     Picker("View", selection: $model.viewMode) {
@@ -69,6 +62,19 @@ private struct PhoneEditor: View {
                 .padding(.vertical, 14)
                 .frame(maxWidth: .infinity)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    // sits in the row above, at the left of the view switcher (8 pt row padding + 32 pt button)
+                    Button { toggle(tool) } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 34, height: 32)
+                            .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Close panel")
+                    .offset(x: 4, y: -40)
+                }
                 .padding(.horizontal, 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
