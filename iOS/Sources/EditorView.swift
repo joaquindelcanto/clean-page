@@ -30,16 +30,33 @@ private struct PhoneEditor: View {
         VStack(spacing: 0) {
             PreviewArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // the Print Size panel shows the print version itself, so no view switcher there
-            if tool != .print {
-                Picker("View", selection: $model.viewMode) {
-                    ForEach([ViewMode.cleaned, .instagram, .transparent, .original]) { Text($0.shortTitle).tag($0) }
+            // With a panel open, a close button sits at the left of this row and the view switcher shares the
+            // row with it. The Print Size panel shows the print version itself, so no view switcher there.
+            HStack(spacing: 10) {
+                if let open = tool {
+                    Button { toggle(open) } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 34, height: 32)
+                            .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Close panel")
+                    .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                .pickerStyle(.segmented)
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                if tool != .print {
+                    Picker("View", selection: $model.viewMode) {
+                        ForEach([ViewMode.cleaned, .instagram, .transparent, .original]) { Text($0.shortTitle).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                } else {
+                    Spacer(minLength: 0)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
 
             if let tool = tool {
                 Group {
