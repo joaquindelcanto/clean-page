@@ -4,7 +4,8 @@
 Reads only public information from GitHub (releases, Actions runs and their logs) and the git history,
 using the `gh` command, and writes three JSON files into the folder given as the first argument:
   platforms.json  one row per platform: current version, its state, the latest build check, upcoming changes
-  builds.json     every published build per platform (releases, TestFlight uploads), newest first
+  builds.json     every build per platform (releases, TestFlight uploads, builds under way), newest first,
+                  plus a "Next build" row for each app with changes that no build has picked up yet
   changes.json    the changes in each build, and the upcoming ones, per platform
 Run it from the repository folder:  python3 tools/dashboard_data.py /tmp/dash
 """
@@ -66,6 +67,17 @@ def commits(rev_range):
     return result
 
 
+def testflight_label(sha, run_number):
+    """The number TestFlight shows, worked out the way ios-release.yml makes it: version (commits.run)."""
+    try:
+        spec = git("show", f"{sha}:iOS/project.yml")
+        m = re.search(r"MARKETING_VERSION:\s*\"?([\d.]+)", spec)
+        version = m.group(1) if m else "?"
+        return f"{version} ({git('rev-list', '--count', sha).strip()}.{run_number})"
+    except subprocess.CalledProcessError:
+        return f"run {run_number}"
+
+
 def state_of(run):
     if run is None:
         return "None yet"
@@ -117,10 +129,12 @@ def main(out):
     # TestFlight uploads (iPhone & iPad), oldest first
     tf_runs = sorted(gh(f"repos/{REPO}/actions/workflows/ios-release.yml/runs?per_page=50").get("workflow_runs", []),
                      key=lambda r: r["created_at"])
-    prev_sha = None
+    prev_sha = picked_sha = None
     for run in tf_runs:
         state = state_of(run)
-        label = f"run {run['run_number']}"
+        label = testflight_label(run["head_sha"], run["run_number"])
+        if state == "Building":
+            state = "Building, then upload to TestFlight"
         if state == "Passed":
             jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs").get("jobs", [])
             log = gh_text(f"repos/{REPO}/actions/jobs/{jobs[0]['id']}/logs") if jobs else ""
@@ -137,23 +151,30 @@ def main(out):
                                 "url": f"https://github.com/{REPO}/commit/{sha}"})
         if state == "Uploaded to TestFlight":
             prev_sha = run["head_sha"]
+        if state != "Failed" and state != "Cancelled":
+            picked_sha = run["head_sha"]           # changes up to here are in a build, finished or under way
 
     # upcoming changes: on main since each platform's newest published build
     last_point = {p: next((t for t, _, _, s in reversed(r) if s == "Published"), None) for p, r in published.items()}
-    last_point["iPhone & iPad"] = prev_sha
+    last_point["iPhone & iPad"] = picked_sha
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for p in PLATFORMS:
         start = last_point.get(p)
         items = [c for c in commits(f"{start}..origin/main" if start else "origin/main") if p in c[3]]
         for sha, cdate, title, _ in reversed(items):
             change_rows.append({"platform": p, "build": "Upcoming", "date": cdate, "change": title, "commit": sha[:7],
                                 "url": f"https://github.com/{REPO}/commit/{sha}"})
+        if items:
+            build_rows.append({"platform": p, "build": "Next build", "date": now, "state": "Waiting for a build",
+                               "url": f"https://github.com/{REPO}/commits/main", "changes": len(items),
+                               "summary": "\n".join(t for _, _, t, _ in reversed(items[-20:]))})
 
     # one row per platform
     build_rows.sort(key=lambda r: r["date"], reverse=True)
     for i, p in enumerate(PLATFORMS):
         mine = [b for b in build_rows if b["platform"] == p]
         current = next((b for b in mine if b["state"] in ("Published", "Uploaded to TestFlight")), None)
-        building = next((b for b in mine if b["state"] == "Building"), None)
+        building = next((b for b in mine if b["state"].startswith("Building")), None)
         wf, job = CHECK[p]
         runs = gh(f"repos/{REPO}/actions/workflows/{wf}/runs?branch=main&per_page=1").get("workflow_runs", [])
         check, check_date, check_url = "None yet", None, None
