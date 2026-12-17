@@ -181,6 +181,13 @@ final class AppModel: ObservableObject {
     /// to take pictures of each screen. Nothing happens without those launch arguments.
     private func openForScreenshots() {
         let d = UserDefaults.standard
+        if d.bool(forKey: "CPAnimate") {
+            // `-CPAnimate YES -CPSlow YES`: open the first page from the grid and close it again, slowly, so the
+            // build check can photograph the animation step by step
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let first = self.items.first { self.openPage(first.id) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.closePage() }
+            return
+        }
         guard let s = d.string(forKey: "CPOpen"), let id = UUID(uuidString: s) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             self.selection = id

@@ -14,7 +14,10 @@ struct PageFlight: Equatable {
 }
 
 extension AppModel {
-    static let pageSpring = Animation.spring(response: 0.42, dampingFraction: 0.88)
+    // (`-CPSlow YES`, for the build check's step-by-step pictures, slows it about eight times)
+    static let pageSpring = UserDefaults.standard.bool(forKey: "CPSlow")
+        ? Animation.spring(response: 3.4, dampingFraction: 0.88)
+        : Animation.spring(response: 0.42, dampingFraction: 0.88)
 
     /// Opens a page, growing it out of its grid square when that square is on screen.
     func openPage(_ id: UUID) {
