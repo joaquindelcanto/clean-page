@@ -121,7 +121,12 @@ jobs:
               REC=$!
               sleep 2
               limit 60 xcrun simctl launch "$UDID" app.cleanpage.CleanPage -CPAnimate YES -CPSlow YES >/dev/null || say "launch failed"
-              sleep 34
+              sleep 12
+              # if the app seems stuck, its main thread shows where (sample runs on the Mac that hosts the simulator)
+              PID=$(pgrep -f "Clean Page.app/Clean Page" | head -1); say "app process ${PID:-not running}"
+              if [ -n "$PID" ]; then limit 40 sample "$PID" 1 -file /tmp/sample.txt >/dev/null 2>&1 && grep -A45 "com.apple.main-thread" /tmp/sample.txt | cut -c1-160 | head -45; fi
+              ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i "clean" | head -3
+              sleep 22
               kill -INT $REC; wait $REC || true
               cat > /tmp/frames.swift <<'SWIFT'
           import AVFoundation
