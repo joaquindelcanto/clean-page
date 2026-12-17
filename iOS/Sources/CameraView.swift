@@ -451,7 +451,7 @@ struct CameraScreen: View {
             List {
                 Label("Shoot in soft, even daylight, without flash.", systemImage: "sun.max")
                 Label("Hold the phone straight above the page. When the dot sits in the middle of the circle, the phone is level.", systemImage: "camera")
-                Label("Fit the whole page in the frame. The yellow outline shows the page Clean Page found.", systemImage: "viewfinder")
+                Label("Fit the whole page in the frame. The yellow outline shows the page Clean Page found; it turns green when the phone is still and level.", systemImage: "viewfinder")
                 Label("Lay the page flat on a darker surface, so its edges stand out.", systemImage: "doc")
                 Label("With AUTO on, the photo is taken by itself once the page is found and you hold still.", systemImage: "timer")
             }

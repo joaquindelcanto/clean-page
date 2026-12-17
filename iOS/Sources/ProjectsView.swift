@@ -213,7 +213,7 @@ struct WelcomeView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    step(1, "Take a photo.", "The outline turns yellow when the whole page is in view.")
+                    step(1, "Take a photo.", "A yellow outline shows the page. It turns green when the phone is held just right.")
                     step(2, "Check it.", "It's straightened, whitened and framed for you. Fine-tune anything.")
                     step(3, "Share or save.", "Instagram, Messages, Photos, Files or a print shop.")
                 }
