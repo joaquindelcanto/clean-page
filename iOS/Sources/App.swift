@@ -148,9 +148,6 @@ enum Presenter {
         present(UIActivityViewController(activityItems: urls, applicationActivities: nil))
     }
 
-    static func saveToFiles(_ urls: [URL]) {
-        present(UIDocumentPickerViewController(forExporting: urls, asCopy: true))
-    }
 }
 
 /// Grey and white squares behind transparent pictures.

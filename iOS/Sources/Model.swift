@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
-import Photos
 import UniformTypeIdentifiers
+import ImageIO
 
 /// One page the user is working on. It is a saved project: the photo is copied into the project's folder and
 /// every change is written to disk (ProjectStore), so it reopens exactly as it was left.
@@ -536,50 +536,82 @@ final class AppModel: ObservableObject {
         [shareMain, shareInstagram, sharePNG, sharePrint, sharePrint && sharePDF].filter { $0 }.count
     }
 
-    /// Makes the chosen pictures of the open page in a temporary folder, then hands them over on the main thread.
-    func makeShareFiles(_ done: @escaping ([URL]) -> Void) {
-        guard let item = selectedItem else { done([]); return }
+    /// Every kind of picture the Share screen offers for the open page, made when it opens so each one's size can be
+    /// shown and sharing is instant. Nil while they're being made.
+    @Published var shareFiles: ShareFiles?
+    private var shareTicket = Ticket()
+
+    func prepareShareFiles() {
+        shareFiles = nil
+        guard let item = selectedItem else { return }
+        let ticket = shareTicket.next()
         let current = hasSession ? session : nil
         let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings, name = item.name
-        let main = shareMain, ig = shareInstagram, png = sharePNG, pdf = sharePDF
-        let print: PrintSpec? = sharePrint && settings.printSpec.isValid ? settings.printSpec : nil
+        let print: PrintSpec? = settings.printSpec.isValid ? settings.printSpec : nil
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
-        work.async {
+        work.async { [weak self] in
             try? FileManager.default.removeItem(at: dir)
             let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            var files: [URL] = []
+            var made = ShareFiles()
             autoreleasepool {
                 if let s = current ?? PageSession(url: url, quad: quad, rotation: rotation),
                    let written = Engine.export(s, settings: settings, source: url, name: name, folder: folder,
-                                               instagram: ig, png: png, print: print, printPDF: pdf && print != nil) {
-                    files = written
-                    if !main, written.count > 1 { files.removeFirst() }     // the cleaned JPEG is always written first
+                                               instagram: true, png: true, print: print, printPDF: print != nil) {
+                    for (i, file) in written.enumerated() {
+                        let f = ShareFile(file)
+                        let ext = file.pathExtension.lowercased()
+                        if i == 0 { made.main = f }                                 // the cleaned JPEG is always first
+                        else if ext == "pdf" { made.pdf = f }
+                        else if ext == "png" { made.png = f }
+                        else if file.lastPathComponent.hasSuffix(" 3x4 IG.jpg") { made.instagram = f }
+                        else { made.print = f }
+                    }
                 }
             }
-            DispatchQueue.main.async { done(files) }
+            DispatchQueue.main.async {
+                guard let self, self.shareTicket.isCurrent(ticket) else { return }
+                self.shareFiles = made
+            }
         }
     }
 
-    /// Adds the pictures among `files` to the Photos library (PDFs can't go there).
-    func saveToPhotos(_ files: [URL], done: @escaping (String) -> Void) {
-        let pictures = files.filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
-        guard !pictures.isEmpty else { done("There are no pictures to save to Photos."); return }
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { done("Clean Page isn't allowed to add to Photos. You can allow it in Settings › Clean Page › Photos.") }
-                return
-            }
-            PHPhotoLibrary.shared().performChanges({
-                for url in pictures {
-                    PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: nil)
-                }
-            }) { ok, _ in
-                let skipped = files.count - pictures.count
-                var text = ok ? (pictures.count == 1 ? "Saved 1 picture to Photos." : "Saved \(pictures.count) pictures to Photos.")
-                              : "The pictures couldn't be saved to Photos."
-                if ok && skipped > 0 { text += " The PDF can be saved to Files instead." }
-                DispatchQueue.main.async { done(text) }
-            }
-        }
+    /// The made pictures that are switched on.
+    var chosenShareFiles: [ShareFile] {
+        guard let f = shareFiles else { return [] }
+        return [shareMain ? f.main : nil, shareInstagram ? f.instagram : nil, sharePNG ? f.png : nil,
+                sharePrint ? f.print : nil, sharePrint && sharePDF ? f.pdf : nil].compactMap { $0 }
     }
+
+}
+
+/// One picture made for sharing, with what the Share screen shows about it.
+struct ShareFile {
+    let url: URL
+    let bytes: Int64
+    let width: Int
+    let height: Int
+
+    init(_ url: URL) {
+        self.url = url
+        bytes = ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize).map(Int64.init) ?? 0
+        var w = 0, h = 0
+        if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
+            h = props[kCGImagePropertyPixelHeight] as? Int ?? 0
+        }
+        width = w
+        height = h
+    }
+
+    var sizeText: String { ShareFile.text(bytes) }
+    static func text(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+}
+
+struct ShareFiles {
+    var main: ShareFile?
+    var instagram: ShareFile?
+    var png: ShareFile?
+    var print: ShareFile?
+    var pdf: ShareFile?
 }
