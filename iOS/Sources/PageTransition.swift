@@ -3,7 +3,8 @@ import SwiftUI
 // iPhone: opening a page grows its picture out of its square in the grid, and closing shrinks it back in.
 // This is Clean Page's own animation (user, Dec 17) in place of SwiftUI's zoom transition, which since iOS 26
 // jumps at the start and can't be lined up from an app. A copy of the picture travels between the grid square and
-// the page (`flight`), while the page fades in or out around it; both follow `pageProgress` (0 = grid, 1 = page).
+// the page (`flight`), while the page fades in or out around it; both follow `pageAnimator.progress` (0 = grid,
+// 1 = page), which a display link moves frame by frame (SwiftUI animations of the model skipped the start).
 
 /// The picture travelling between its grid square and the page.
 struct PageFlight: Equatable {
@@ -14,10 +15,6 @@ struct PageFlight: Equatable {
 }
 
 extension AppModel {
-    // (`-CPSlow YES`, for the build check's step-by-step pictures, slows it about eight times)
-    static let pageSpring = UserDefaults.standard.bool(forKey: "CPSlow")
-        ? Animation.spring(response: 3.4, dampingFraction: 0.88)
-        : Animation.spring(response: 0.42, dampingFraction: 0.88)
 
     /// Opens a page, growing it out of its grid square when that square is on screen.
     func openPage(_ id: UUID) {
@@ -27,7 +24,7 @@ extension AppModel {
         }
         selection = id
         pageShown = id
-        pageProgress = 0
+        pageAnimator.set(0)
         pageDrag = 0
         // the sharp saved copy if there is one, so the picture isn't blurry while it grows
         let image = UIImage(contentsOfFile: item.standInURL.path)?.preparingForDisplay() ?? item.thumbnail
@@ -43,11 +40,7 @@ extension AppModel {
                 f.pageRect = r
                 self.flight = f
             }
-            withAnimation(Self.pageSpring, completionCriteria: .removed) {
-                self.pageProgress = 1
-            } completion: {
-                self.flight = nil
-            }
+            self.pageAnimator.run(to: 1) { self.flight = nil }
         }
     }
 
@@ -66,9 +59,7 @@ extension AppModel {
         pageDebug = "close: flight \(flight != nil), page \(Int(pictureFrame.width))x\(Int(pictureFrame.height))"
         // as when opening: the travelling picture is drawn once where it starts before it moves
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-            withAnimation(Self.pageSpring, completionCriteria: .removed) {
-                self.pageProgress = 0
-            } completion: {
+            self.pageAnimator.run(to: 0) {
                 self.pageShown = nil
                 self.flight = nil
                 self.pageDrag = 0
@@ -93,19 +84,14 @@ extension AppModel {
 
 /// The travelling picture: a white card with the picture fitted inside, moving and resizing from the grid square
 /// (progress 0) to its place on the page (progress 1).
-struct FlyingPicture: View, Animatable {
+struct FlyingPicture: View {
     let flight: PageFlight
-    var progress: CGFloat
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
+    @ObservedObject var animator: PageAnimator
 
     var body: some View {
         GeometryReader { geo in
             let origin = geo.frame(in: .global).origin
-            let a = flight.gridRect, b = flight.pageRect, t = progress
+            let a = flight.gridRect, b = flight.pageRect, t = animator.progress
             let r = CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
                            width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
             Color.white
@@ -145,5 +131,45 @@ struct BackSwipeEdge: View {
                     }
             )
             .accessibilityHidden(true)
+    }
+}
+
+/// Moves the page's open/close progress smoothly, one display frame at a time, like a spring that starts from rest
+/// and settles without bouncing. `-CPSlow YES` (the build check's filmed run) makes it eight times slower.
+final class PageAnimator: NSObject, ObservableObject {
+    @Published private(set) var progress: CGFloat = 0
+    private var link: CADisplayLink?
+    private var from: CGFloat = 0, to: CGFloat = 0, start: CFTimeInterval = 0
+    private var done: (() -> Void)?
+    private let slow: Double = UserDefaults.standard.bool(forKey: "CPSlow") ? 8 : 1
+    private var duration: Double { 0.5 * slow }
+    private var omega: Double { 12 / slow }          // stiffness: about 95% of the way in 0.4 s
+
+    /// Jumps straight to a value, stopping any movement (its completion isn't called).
+    func set(_ value: CGFloat) {
+        link?.invalidate(); link = nil; done = nil
+        progress = value
+    }
+
+    func run(to target: CGFloat, completion: @escaping () -> Void) {
+        link?.invalidate()
+        from = progress; to = target; done = completion; start = CACurrentMediaTime()
+        let l = CADisplayLink(target: self, selector: #selector(step(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    @objc private func step(_ l: CADisplayLink) {
+        let t = CACurrentMediaTime() - start
+        // a critically damped spring from rest, scaled to land exactly at the end (no last-frame jump)
+        let spring = { (s: Double) in 1 - (1 + self.omega * s) * exp(-self.omega * s) }
+        let x = t >= duration ? 1 : spring(t) / spring(duration)
+        progress = from + (to - from) * CGFloat(x)
+        if t >= duration {
+            l.invalidate(); link = nil
+            let d = done; done = nil
+            d?()
+        }
     }
 }

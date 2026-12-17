@@ -140,7 +140,7 @@ final class AppModel: ObservableObject {
 
     // Opening and closing a page on iPhone, Clean Page's own animation (PageTransition.swift)
     @Published var pageShown: UUID?                  // the page on screen, kept while it shrinks back into the grid
-    @Published var pageProgress: CGFloat = 0         // 0 = in the grid, 1 = the whole screen
+    let pageAnimator = PageAnimator()                // how far the page is open: 0 = in the grid, 1 = the whole screen
     @Published var flight: PageFlight?               // the picture travelling between its grid square and the page
     @Published var pageDrag: CGFloat = 0             // how far the page has been pulled from the left edge
     var cellFrames: [UUID: CGRect] = [:]             // where each grid square is on screen
@@ -186,7 +186,7 @@ final class AppModel: ObservableObject {
             // `-CPAnimate YES -CPSlow YES`: open the first page from the grid and close it again, slowly, so the
             // build check can photograph the animation step by step
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {     // start from the grid, whatever opened before
-                self.flight = nil; self.pageShown = nil; self.pageProgress = 0; self.selection = nil
+                self.flight = nil; self.pageShown = nil; self.pageAnimator.set(0); self.selection = nil
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if let first = self.items.first { self.openPage(first.id) } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 18) { self.closePage() }

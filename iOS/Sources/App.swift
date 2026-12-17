@@ -96,28 +96,16 @@ struct PhoneRootView: View {
                 if model.items.isEmpty { WelcomeView(inSheet: false) } else { ProjectsView() }
             }
             if model.pageShown != nil {
-                // the page, over the grid; it fades in as its picture grows out of the grid square
-                NavigationStack { EditorView() }
-                    .opacity(Double(model.pageProgress))
-                    // with no grid square to grow from (a new photo), the page grows a little as it fades in
-                    .scaleEffect(model.flight == nil ? 0.96 + 0.04 * model.pageProgress : 1)
-                    .offset(x: model.pageDrag)
-                    .overlay(alignment: .leading) { BackSwipeEdge() }
-                    .transition(.identity)
+                PageLayer(animator: model.pageAnimator)
             }
             if let f = model.flight {
-                FlyingPicture(flight: f, progress: model.pageProgress)
+                FlyingPicture(flight: f, animator: model.pageAnimator)
                     .allowsHitTesting(false)
-                    .transition(.identity)
             }
         }
         .overlay(alignment: .bottom) {
             if UserDefaults.standard.bool(forKey: "CPAnimate") {
-                Text(model.pageDebug + " · progress \(String(format: "%.2f", model.pageProgress)) · flying \(model.flight != nil)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .padding(4)
-                    .background(.yellow)
-                    .padding(.bottom, 90)
+                PageDebugLabel(animator: model.pageAnimator)
             }
         }
         .allowsHitTesting(model.flight == nil)
@@ -127,8 +115,36 @@ struct PhoneRootView: View {
         }
         .onAppear {
             // opened straight to a page (screenshots)
-            if let id = model.selection, model.pageShown == nil { model.pageShown = id; model.pageProgress = 1 }
+            if let id = model.selection, model.pageShown == nil { model.pageShown = id; model.pageAnimator.set(1) }
         }
+    }
+}
+
+/// The page over the grid. It fades in as its picture grows out of the grid square; with no grid square to grow
+/// from (a new photo) it also grows a little. Only this small view follows every frame of the animation.
+private struct PageLayer: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var animator: PageAnimator
+
+    var body: some View {
+        NavigationStack { EditorView() }
+            .opacity(Double(animator.progress))
+            .scaleEffect(model.flight == nil ? 0.96 + 0.04 * animator.progress : 1)
+            .offset(x: model.pageDrag)
+            .overlay(alignment: .leading) { BackSwipeEdge() }
+    }
+}
+
+private struct PageDebugLabel: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var animator: PageAnimator
+
+    var body: some View {
+        Text(model.pageDebug + " · progress \(String(format: "%.2f", animator.progress)) · flying \(model.flight != nil)")
+            .font(.system(size: 11, design: .monospaced))
+            .padding(4)
+            .background(.yellow)
+            .padding(.bottom, 90)
     }
 }
 
