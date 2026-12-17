@@ -103,10 +103,12 @@ struct PhoneRootView: View {
                     .scaleEffect(model.flight == nil ? 0.96 + 0.04 * model.pageProgress : 1)
                     .offset(x: model.pageDrag)
                     .overlay(alignment: .leading) { BackSwipeEdge() }
+                    .transition(.identity)
             }
             if let f = model.flight {
                 FlyingPicture(flight: f, progress: model.pageProgress)
                     .allowsHitTesting(false)
+                    .transition(.identity)
             }
         }
         .allowsHitTesting(model.flight == nil)

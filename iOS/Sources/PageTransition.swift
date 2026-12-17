@@ -34,8 +34,10 @@ extension AppModel {
         if let image, let grid = cellFrames[id], grid.width > 0 {
             flight = PageFlight(id: id, image: image, gridRect: grid, pageRect: pageRect(for: image.size) ?? grid)
         }
-        // one moment later the page has been laid out, so the picture's place on it is known exactly
-        DispatchQueue.main.async {
+        // A moment later the page has been laid out, so the picture's place on it is known exactly, and the
+        // travelling picture has been drawn once in its grid square. (Started at once, SwiftUI would add the
+        // travelling picture already at the end of its journey, faded in.)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
             if var f = self.flight, let r = self.pageRect(for: f.image.size) {
                 f.pageRect = r
                 self.flight = f
@@ -60,13 +62,16 @@ extension AppModel {
             page = page.offsetBy(dx: pageDrag, dy: 0)
             flight = PageFlight(id: id, image: image, gridRect: grid, pageRect: page)
         }
-        withAnimation(Self.pageSpring, completionCriteria: .removed) {
-            pageProgress = 0
-        } completion: {
-            self.pageShown = nil
-            self.flight = nil
-            self.pageDrag = 0
-            if self.selection == id { self.selection = nil }
+        // as when opening: the travelling picture is drawn once where it starts before it moves
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            withAnimation(Self.pageSpring, completionCriteria: .removed) {
+                self.pageProgress = 0
+            } completion: {
+                self.pageShown = nil
+                self.flight = nil
+                self.pageDrag = 0
+                if self.selection == id { self.selection = nil }
+            }
         }
     }
 
