@@ -89,37 +89,34 @@ struct RootView: View {
 
 struct PhoneRootView: View {
     @EnvironmentObject var model: AppModel
-    @Namespace private var zoom
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if model.items.isEmpty { WelcomeView(inSheet: false) } else { ProjectsView(zoom: zoom) }
+        ZStack {
+            NavigationStack {
+                if model.items.isEmpty { WelcomeView(inSheet: false) } else { ProjectsView() }
             }
-            .navigationDestination(item: $model.selection) { id in
-                EditorView()
-                    .zoomTransition(id: id, in: zoom)
+            if model.pageShown != nil {
+                // the page, over the grid; it fades in as its picture grows out of the grid square
+                NavigationStack { EditorView() }
+                    .opacity(Double(model.pageProgress))
+                    // with no grid square to grow from (a new photo), the page grows a little as it fades in
+                    .scaleEffect(model.flight == nil ? 0.96 + 0.04 * model.pageProgress : 1)
+                    .offset(x: model.pageDrag)
+                    .overlay(alignment: .leading) { BackSwipeEdge() }
+            }
+            if let f = model.flight {
+                FlyingPicture(flight: f, progress: model.pageProgress)
+                    .allowsHitTesting(false)
             }
         }
-    }
-}
-
-extension View {
-    /// The page grows out of its place in the grid (iOS 18 and later; a plain slide before that).
-    @ViewBuilder func zoomTransition(id: UUID, in namespace: Namespace.ID) -> some View {
-        if #available(iOS 18.0, *) {
-            navigationTransition(.zoom(sourceID: id, in: namespace))
-        } else {
-            self
+        .allowsHitTesting(model.flight == nil)
+        .onChange(of: model.selection) { _, id in
+            if let id, model.pageShown == nil { model.openPage(id) }
+            else if id == nil, model.pageShown != nil, model.flight == nil { model.closePage() }
         }
-    }
-
-    /// Marks a grid cell as where `zoomTransition` starts and ends.
-    @ViewBuilder func zoomSource(id: UUID, in namespace: Namespace.ID?) -> some View {
-        if #available(iOS 18.0, *), let namespace {
-            matchedTransitionSource(id: id, in: namespace)
-        } else {
-            self
+        .onAppear {
+            // opened straight to a page (screenshots)
+            if let id = model.selection, model.pageShown == nil { model.pageShown = id; model.pageProgress = 1 }
         }
     }
 }

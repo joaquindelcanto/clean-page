@@ -182,7 +182,18 @@ struct ZoomableImage: View {
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
             }
-            .background(DismissGestureGuard(active: scale > 1.01))
+            .background {
+                // where the picture area and the picture are on screen, for the page's open and close animation
+                let area = geo.frame(in: .global)
+                let s = scale * pinch
+                let shown = CGRect(x: area.minX + area.width / 2 - rect.width * s / 2 + offset.width + drag.width,
+                                   y: area.minY + area.height / 2 - rect.height * s / 2 + offset.height + drag.height,
+                                   width: rect.width * s, height: rect.height * s)
+                Color.clear
+                    .onAppear { model.notePicture(area: area, shown: image == nil ? nil : shown) }
+                    .onChange(of: area) { _, a in model.notePicture(area: a, shown: image == nil ? nil : shown) }
+                    .onChange(of: shown) { _, r in model.notePicture(area: area, shown: image == nil ? nil : r) }
+            }
             .onAppear { container = geo.size }
             .onChange(of: geo.size) { _, s in container = s }
         }
@@ -247,6 +258,7 @@ struct PreviewArea: View {
                           checker: model.previewMode == .transparent,
                           resetKey: (model.selection?.uuidString ?? "") + model.viewMode.rawValue,
                           turns: model.pendingTurns)
+                .opacity(model.flight == nil ? 1 : 0)       // the travelling copy is shown instead meanwhile
             if model.preview == nil {
                 if model.viewMode == .cleaned, let thumb = model.standIn ?? model.selectedItem?.thumbnail, model.isLoading || model.message.isEmpty {
                     // the last cleaned picture stands in until the full one is ready, so opening a page has no blank moment
@@ -255,6 +267,7 @@ struct PreviewArea: View {
                         .scaledToFit()
                         .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
                         .padding(6)
+                        .opacity(model.flight == nil ? 1 : 0)
                 } else if model.isLoading || model.message.isEmpty {
                     ProgressView("Cleaning up…")
                 } else {
@@ -265,62 +278,5 @@ struct PreviewArea: View {
                 }
             }
         }
-    }
-}
-
-/// While the picture is zoomed in, pinching in or dragging it must move the picture, not close the page.
-/// The zoom transition back to the grid listens for those same gestures on the views around the editor, and SwiftUI
-/// has no switch for that, so while `active` this turns off the pinch, pan and transition gestures of the views
-/// that contain the picture (never SwiftUI's own, which do the zooming, nor the swipe from the screen edge).
-struct DismissGestureGuard: UIViewRepresentable {
-    let active: Bool
-
-    final class Coordinator { var disabled: [UIGestureRecognizer] = []; var wanted = false }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
-        v.isUserInteractionEnabled = false
-        v.backgroundColor = .clear
-        return v
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        let c = context.coordinator
-        c.wanted = active
-        if active {
-            guard c.disabled.isEmpty else { return }
-            DispatchQueue.main.async {          // once the view is in its window
-                guard c.wanted, c.disabled.isEmpty else { return }
-                var v = view.superview
-                while let current = v {
-                    for g in current.gestureRecognizers ?? [] where g.isEnabled && Self.closesPage(g) {
-                        g.isEnabled = false
-                        c.disabled.append(g)
-                    }
-                    v = current.superview
-                }
-            }
-        } else {
-            Self.restore(c)
-        }
-    }
-
-    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
-        coordinator.wanted = false
-        restore(coordinator)
-    }
-
-    private static func restore(_ c: Coordinator) {
-        for g in c.disabled { g.isEnabled = true }
-        c.disabled.removeAll()
-    }
-
-    private static func closesPage(_ g: UIGestureRecognizer) -> Bool {
-        let name = NSStringFromClass(type(of: g))
-        if name.contains("SwiftUI") || g is UIScreenEdgePanGestureRecognizer { return false }
-        return g is UIPinchGestureRecognizer || g is UIPanGestureRecognizer
-            || name.contains("Zoom") || name.contains("Transition") || name.contains("Dismiss")
     }
 }

@@ -3,7 +3,6 @@ import SwiftUI
 /// iPhone: every saved page in a grid, with Take Photo and Library at the bottom.
 struct ProjectsView: View {
     @EnvironmentObject var model: AppModel
-    var zoom: Namespace.ID? = nil
     @State private var selecting = false
     @State private var picked = Set<UUID>()
     @State private var renaming: PhotoItem?
@@ -25,7 +24,9 @@ struct ProjectsView: View {
                 .accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(model.items) { item in
-                        ProjectCell(item: item, selecting: selecting, picked: picked.contains(item.id), zoom: zoom)
+                        ProjectCell(item: item, selecting: selecting, picked: picked.contains(item.id),
+                                    travelling: model.flight?.id == item.id,
+                                    onFrame: { model.cellFrames[item.id] = $0 })
                             .onTapGesture { tap(item) }
                             .contextMenu {
                                 Button { startRename(item) } label: { Label("Rename", systemImage: "pencil") }
@@ -101,7 +102,7 @@ struct ProjectsView: View {
             if picked.contains(item.id) { picked.remove(item.id) } else { picked.insert(item.id) }
         } else {
             model.viewMode = .cleaned
-            model.selection = item.id
+            model.openPage(item.id)
         }
     }
 
@@ -115,7 +116,8 @@ struct ProjectCell: View {
     @ObservedObject var item: PhotoItem
     let selecting: Bool
     let picked: Bool
-    var zoom: Namespace.ID? = nil
+    var travelling = false                 // its picture is flying to or from the page: hide it here meanwhile
+    var onFrame: (CGRect) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -130,8 +132,15 @@ struct ProjectCell: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .zoomSource(id: item.id, in: zoom)
                     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    .opacity(travelling ? 0 : 1)
+                    .background {
+                        GeometryReader { g in
+                            Color.clear
+                                .onAppear { onFrame(g.frame(in: .global)) }
+                                .onChange(of: g.frame(in: .global)) { _, f in onFrame(f) }
+                        }
+                    }
                 if selecting {
                     Image(systemName: picked ? "checkmark.circle.fill" : "circle")
                         .font(.title2)

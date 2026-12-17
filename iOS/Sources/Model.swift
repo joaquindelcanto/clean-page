@@ -137,6 +137,15 @@ final class AppModel: ObservableObject {
     @Published var showCorners = false
     @Published var requestedTool: EditTool?          // a panel the iPhone editor should open when it appears
     @Published var namingItem: PhotoItem?            // a new page waiting for its name (asked right after adding it)
+
+    // Opening and closing a page on iPhone, Clean Page's own animation (PageTransition.swift)
+    @Published var pageShown: UUID?                  // the page on screen, kept while it shrinks back into the grid
+    @Published var pageProgress: CGFloat = 0         // 0 = in the grid, 1 = the whole screen
+    @Published var flight: PageFlight?               // the picture travelling between its grid square and the page
+    @Published var pageDrag: CGFloat = 0             // how far the page has been pulled from the left edge
+    var cellFrames: [UUID: CGRect] = [:]             // where each grid square is on screen
+    var previewFrame: CGRect = .zero                 // where the editor's picture area is on screen
+    var pictureFrame: CGRect = .zero                 // where the editor's picture is drawn (zoom included)
     private var nameAfterCamera: PhotoItem?
 
     // What the Share sheet makes. Kept between launches.

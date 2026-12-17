@@ -76,6 +76,12 @@ private struct PhoneEditor: View {
         .background(Color(.systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { model.closePage() } label: {
+                    Image(systemName: "chevron.left").fontWeight(.semibold)
+                }
+                .accessibilityLabel("Pages")
+            }
             ToolbarItem(placement: .principal) {
                 Menu {
                     Button { newName = item.name; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
