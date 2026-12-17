@@ -188,8 +188,10 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {     // start from the grid, whatever opened before
                 self.flight = nil; self.pageShown = nil; self.pageAnimator.set(0); self.selection = nil
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if let first = self.items.first { self.openPage(first.id) } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 18) { self.closePage() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                if let first = self.items.first { self.openPage(first.id) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 9) { self.closePage() }    // after the slowed opening
+            }
             return
         }
         guard let s = d.string(forKey: "CPOpen"), let id = UUID(uuidString: s) else { return }
