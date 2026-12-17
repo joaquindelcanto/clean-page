@@ -38,6 +38,7 @@ struct NamePageView: View {
                 }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .frame(maxWidth: 600)                 // on iPad, a field of a sensible width under the picture
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
