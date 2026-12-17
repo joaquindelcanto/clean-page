@@ -7,7 +7,7 @@ Effective December 16, 2026. This applies to Clean Page for iPhone, iPad, Mac, W
 ## Your photos and drawings
 
 - All of the cleaning up (straightening, whitening, framing, resizing) happens on your own device. Nothing is uploaded.
-- Clean Page keeps each drawing you work on, with its settings, in its own storage on your device so you can come back to it. On iPhone and iPad this includes a copy of the photo. Removing a drawing in the app, or deleting the app, deletes them.
+- Clean Page keeps each page you work on, with its settings, in its own storage on your device so you can come back to it. On iPhone and iPad this includes a copy of the photo. Removing a page in the app, or deleting the app, deletes them.
 - On iPhone and iPad, Clean Page asks to use the **camera** only to photograph your artwork, and to **add to your Photos library** only when you tap Save to Photos. It doesn't read your photo library: when you choose a picture from it, iOS hands over only that picture.
 - When you share or save pictures (for example to Instagram, Messages, Files or a printer), they go where you send them, and that app or service's own privacy policy applies.
 

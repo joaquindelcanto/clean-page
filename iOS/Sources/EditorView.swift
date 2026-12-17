@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// iPhone: one drawing, with the view switcher and the tools along the bottom.
+/// iPhone: one page, with the view switcher and the tools along the bottom.
 struct EditorView: View {
     @EnvironmentObject var model: AppModel
 
@@ -81,9 +81,9 @@ private struct PhoneEditor: View {
                     Button { newName = item.name; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
                     Button { model.resetSettings() } label: { Label("Reset Adjustments", systemImage: "arrow.counterclockwise") }
                     if model.items.count > 1 {
-                        Button { model.applyToAll() } label: { Label("Use These Settings for All Drawings", systemImage: "square.on.square") }
+                        Button { model.applyToAll() } label: { Label("Use These Settings for All Pages", systemImage: "square.on.square") }
                     }
-                    Button(role: .destructive) { model.requestRemove([item.id]) } label: { Label("Remove Drawing…", systemImage: "trash") }
+                    Button(role: .destructive) { model.requestRemove([item.id]) } label: { Label("Remove Page…", systemImage: "trash") }
                 } label: {
                     HStack(spacing: 4) {
                         Text(item.name).font(.headline).lineLimit(1)

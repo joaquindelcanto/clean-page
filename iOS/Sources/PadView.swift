@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// iPad: drawings in a sidebar, the picture in the middle, adjustments in an inspector on the right.
+/// iPad: pages in a sidebar, the picture in the middle, adjustments in an inspector on the right.
 struct PadRootView: View {
     @EnvironmentObject var model: AppModel
     @State private var showInspector = true
@@ -28,7 +28,7 @@ struct PadRootView: View {
             } else if let item = model.selectedItem {
                 PadEditor(item: item, showInspector: $showInspector)
             } else {
-                ContentUnavailableView("Choose a drawing", systemImage: "photo",
+                ContentUnavailableView("Choose a page", systemImage: "photo",
                                        description: Text("Pick one from the list, or take a new photo."))
             }
         }
@@ -208,7 +208,7 @@ private struct PadInspector: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
                 Button(role: .destructive) { model.requestRemove([item.id]) } label: {
-                    Label("Remove Drawing…", systemImage: "trash")
+                    Label("Remove Page…", systemImage: "trash")
                 }
             }
         }

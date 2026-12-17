@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// iPhone: every saved drawing in a grid, with Take Photo and Library at the bottom.
+/// iPhone: every saved page in a grid, with Take Photo and Library at the bottom.
 struct ProjectsView: View {
     @EnvironmentObject var model: AppModel
     @State private var selecting = false
@@ -33,7 +33,7 @@ struct ProjectsView: View {
                     }
                 }
                 if !selecting {
-                    Text("Touch and hold a drawing to rename it, share it again or remove it.")
+                    Text("Touch and hold a page to rename it, share it again or remove it.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -62,7 +62,7 @@ struct ProjectsView: View {
                 Button(role: .destructive) {
                     model.requestRemove(Array(picked))
                 } label: {
-                    Text(picked.isEmpty ? "Select drawings to remove" : "Remove \(picked.count)")
+                    Text(picked.isEmpty ? "Select pages to remove" : "Remove \(picked.count)")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }
@@ -90,7 +90,7 @@ struct ProjectsView: View {
 
     private var subtitle: String {
         let n = model.items.count
-        return (n == 1 ? "1 drawing" : "\(n) drawings") + " · tap one to keep working on it"
+        return (n == 1 ? "1 page" : "\(n) pages") + " · tap one to keep working on it"
     }
 
     private func tap(_ item: PhotoItem) {
@@ -182,7 +182,7 @@ struct AddPhotoBar: View {
     }
 }
 
-/// The guide: shown when there are no drawings yet, and from the ? button.
+/// The guide: shown when there are no pages yet, and from the ? button.
 struct WelcomeView: View {
     @EnvironmentObject var model: AppModel
     let inSheet: Bool
@@ -198,7 +198,7 @@ struct WelcomeView: View {
                         .accessibilityHidden(true)
                     Text("Clean Page").font(.largeTitle.bold())
                 }
-                Text("Turns phone photos of your drawings into clean, bright pictures, ready to share or print.")
+                Text("Turns phone photos of your pages into clean, bright pictures, ready to share or print.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

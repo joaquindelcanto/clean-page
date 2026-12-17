@@ -3,7 +3,7 @@ import UIKit
 import Photos
 import UniformTypeIdentifiers
 
-/// One drawing the user is working on. It is a saved project: the photo is copied into the project's folder and
+/// One page the user is working on. It is a saved project: the photo is copied into the project's folder and
 /// every change is written to disk (ProjectStore), so it reopens exactly as it was left.
 final class PhotoItem: ObservableObject, Identifiable {
     let id: UUID
@@ -197,11 +197,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// A name for a new drawing, such as "Drawing Dec 16".
+    /// A name for a new page, such as "Page Dec 16".
     static func newName() -> String {
         let f = DateFormatter()
         f.setLocalizedDateFormatFromTemplate("MMM d")
-        return "Drawing " + f.string(from: Date())
+        return "Page " + f.string(from: Date())
     }
 
     /// Adds a photo (from the camera or the library) as a new project and opens it. Returns false if it can't be stored.
@@ -234,9 +234,9 @@ final class AppModel: ObservableObject {
     var removalTitle: String {
         guard let ids = removalRequest?.ids else { return "" }
         if ids.count == 1 {
-            return "Remove “" + (items.first { $0.id == ids[0] }?.name ?? "this drawing") + "”?"
+            return "Remove “" + (items.first { $0.id == ids[0] }?.name ?? "this page") + "”?"
         }
-        return "Remove " + String(ids.count) + " drawings?"
+        return "Remove " + String(ids.count) + " pages?"
     }
 
     var removalMessage: String {
@@ -259,7 +259,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: the open drawing
+    // MARK: the open page
 
     private func loadSession() {
         zoomedIn = false
@@ -292,7 +292,7 @@ final class AppModel: ObservableObject {
                     self.originalImage = nil
                     self.preview = nil
                     self.message = FileManager.default.fileExists(atPath: url.path)
-                        ? "This photo couldn't be opened." : "This drawing's photo is missing."
+                        ? "This photo couldn't be opened." : "This page's photo is missing."
                 }
             }
         }
@@ -333,7 +333,7 @@ final class AppModel: ObservableObject {
                 } else {
                     image = buffer.cgImage()
                 }
-                // the Projects grid shows each drawing as it was last cleaned
+                // the Projects grid shows each page as it was last cleaned
                 if mode == .cleaned && !full, self.renderTicket.isCurrent(ticket) {
                     let scale = 400.0 / Double(max(buffer.width, buffer.height))
                     let small = scale < 1 ? buffer.resized(width: Int(Double(buffer.width) * scale), height: Int(Double(buffer.height) * scale)) : buffer
@@ -353,7 +353,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Change the open drawing's settings and redraw.
+    /// Change the open page's settings and redraw.
     func update(_ change: (inout PhotoSettings) -> Void) {
         guard let item = selectedItem else { return }
         var s = item.settings
@@ -369,14 +369,14 @@ final class AppModel: ObservableObject {
 
     func applyToAll() {
         guard let source = selectedItem else { return }
-        // which sides get a margin depends on each drawing, so those choices are not copied
+        // which sides get a margin depends on each page, so those choices are not copied
         for item in items where item.id != source.id {
             var s = source.settings
             s.marginL = item.settings.marginL; s.marginR = item.settings.marginR
             s.marginT = item.settings.marginT; s.marginB = item.settings.marginB
             item.settings = s
         }
-        message = "These settings now apply to every drawing."
+        message = "These settings now apply to every page."
     }
 
     func marginOn(_ side: Int) -> Bool {
@@ -441,7 +441,7 @@ final class AppModel: ObservableObject {
         [shareMain, shareInstagram, sharePNG, sharePrint, sharePrint && sharePDF].filter { $0 }.count
     }
 
-    /// Makes the chosen pictures of the open drawing in a temporary folder, then hands them over on the main thread.
+    /// Makes the chosen pictures of the open page in a temporary folder, then hands them over on the main thread.
     func makeShareFiles(_ done: @escaping ([URL]) -> Void) {
         guard let item = selectedItem else { done([]); return }
         let current = hasSession ? session : nil

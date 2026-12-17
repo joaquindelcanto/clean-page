@@ -121,7 +121,7 @@ final class CameraController: NSObject, ObservableObject {
         motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
             guard let self = self, let m = m else { return }
             let g = m.gravity
-            self.nearlyFlat = g.z < -0.8                       // camera facing down, as over a drawing on a table
+            self.nearlyFlat = g.z < -0.8                       // camera facing down, as over a page on a table
             self.tilt = CGPoint(x: g.x, y: -g.y)
             self.level = self.nearlyFlat && (g.x * g.x + g.y * g.y).squareRoot() < 0.06
             let r = m.rotationRate
@@ -340,7 +340,7 @@ struct CameraScreen: View {
         return ZStack {
             switch camera.state {
             case .denied:
-                message("Clean Page needs the camera to photograph your drawings.", button: "Open Settings") {
+                message("Clean Page needs the camera to photograph your pages.", button: "Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
             case .unavailable:
