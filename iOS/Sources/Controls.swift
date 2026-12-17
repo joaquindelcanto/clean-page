@@ -150,6 +150,7 @@ struct ZoomableImage: View {
     let image: CGImage?
     let checker: Bool
     let resetKey: String
+    var turns = 0                          // quarter turns to the left, animated, while a rotated picture is drawn
 
     @State private var scale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -160,7 +161,12 @@ struct ZoomableImage: View {
 
     var body: some View {
         GeometryReader { geo in
-            let rect = fitRect(aspect, in: geo.size, inset: 6)
+            // the picture's own shape when there is one, so a new picture never shows a frame at the old shape
+            let shape = image.map { CGSize(width: $0.width, height: $0.height) } ?? aspect
+            let rect = fitRect(shape, in: geo.size, inset: 6)
+            // while turned sideways, shrink or grow so the turned picture fits the way the new one will
+            let turned = fitRect(CGSize(width: shape.height, height: shape.width), in: geo.size, inset: 6)
+            let turnScale = turns % 2 != 0 && rect.height > 0 ? turned.width / rect.height : 1
             ZStack {
                 if let image = image {
                     Image(decorative: image, scale: 1)
@@ -169,6 +175,8 @@ struct ZoomableImage: View {
                         .frame(width: rect.width, height: rect.height)
                         .background { if checker { Checkerboard() } else { Color.white } }
                         .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                        .rotationEffect(.degrees(-90 * Double(turns)))
+                        .scaleEffect(turnScale)
                         .scaleEffect(scale * pinch)
                         .offset(x: offset.width + drag.width, y: offset.height + drag.height)
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -236,9 +244,10 @@ struct PreviewArea: View {
         ZStack {
             ZoomableImage(image: model.preview,
                           checker: model.previewMode == .transparent,
-                          resetKey: (model.selection?.uuidString ?? "") + model.viewMode.rawValue)
+                          resetKey: (model.selection?.uuidString ?? "") + model.viewMode.rawValue,
+                          turns: model.pendingTurns)
             if model.preview == nil {
-                if model.viewMode == .cleaned, let thumb = model.selectedItem?.thumbnail, model.isLoading || model.message.isEmpty {
+                if model.viewMode == .cleaned, let thumb = model.standIn ?? model.selectedItem?.thumbnail, model.isLoading || model.message.isEmpty {
                     // the last cleaned picture stands in until the full one is ready, so opening a page has no blank moment
                     Image(uiImage: thumb)
                         .resizable()

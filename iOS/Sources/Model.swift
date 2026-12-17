@@ -29,6 +29,7 @@ final class PhotoItem: ObservableObject, Identifiable {
     var folder: URL { ProjectStore.shared.folder(for: id) }
     var url: URL { folder.appendingPathComponent(originalFileName) }
     var thumbURL: URL { folder.appendingPathComponent("thumbnail.jpg") }
+    var standInURL: URL { folder.appendingPathComponent("preview.jpg") }   // sharper stand-in shown while a page opens
     var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     var record: ProjectRecord {
@@ -91,7 +92,17 @@ final class Ticket {
 
 final class AppModel: ObservableObject {
     @Published var items: [PhotoItem] = []                  // newest first
-    @Published var selection: UUID? { didSet { if selection != oldValue { loadSession() } } }
+    @Published var selection: UUID? {
+        didSet {
+            guard selection != oldValue else { return }
+            saveStandIn(for: oldValue)
+            // opening from the grid: let the zoom animation run before the heavy loading starts
+            loadSession(delay: oldValue == nil ? 0.35 : 0)
+        }
+    }
+    @Published var standIn: UIImage?                // the last cleaned picture, shown until the new one is drawn
+    @Published var pendingTurns = 0                 // quarter turns to the left shown on the old picture while the new one is drawn
+    private var turnEnds = Date.distantPast
     @Published var viewMode: ViewMode = .cleaned { didSet { if viewMode != oldValue { refreshPreview() } } }
     @Published var preview: CGImage?
     @Published var previewMode: ViewMode = .cleaned
@@ -276,19 +287,34 @@ final class AppModel: ObservableObject {
 
     // MARK: the open page
 
-    private func loadSession() {
+    /// Opens the selected page. `keepPicture` leaves the current picture on screen (rotating), `delay` waits before
+    /// the heavy work so an opening animation stays smooth.
+    private func loadSession(keepPicture: Bool = false, delay: Double = 0) {
+        isLoading = true                       // first, so nothing redraws from the old session meanwhile
         zoomedIn = false
         guard let item = selectedItem else {
             _ = loadTicket.next()
             session = nil; sessionItem = nil; preview = nil; originalImage = nil; isLoading = false; printInfo = nil
+            standIn = nil; pendingTurns = 0
             return
         }
         let ticket = loadTicket.next()
-        isLoading = true
-        preview = nil
+        if !keepPicture {
+            preview = nil
+            standIn = nil
+            pendingTurns = 0
+            let standInURL = item.standInURL
+            thumbs.async { [weak self] in
+                guard let image = UIImage(contentsOfFile: standInURL.path)?.preparingForDisplay() else { return }
+                DispatchQueue.main.async {
+                    guard let self = self, self.loadTicket.isCurrent(ticket), self.preview == nil else { return }
+                    self.standIn = image
+                }
+            }
+        }
         message = ""
         let url = item.url, quad = item.quad, id = item.id, rotation = item.rotation
-        work.async { [weak self] in
+        work.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self, self.loadTicket.isCurrent(ticket) else { return }
             let s = PageSession(url: url, quad: quad, rotation: rotation)
             DispatchQueue.main.async {
@@ -306,6 +332,7 @@ final class AppModel: ObservableObject {
                 } else {
                     self.originalImage = nil
                     self.preview = nil
+                    self.pendingTurns = 0
                     self.message = FileManager.default.fileExists(atPath: url.path)
                         ? "This photo couldn't be opened." : "This page's photo is missing."
                 }
@@ -314,7 +341,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshPreview() {
-        guard let s = session, let item = selectedItem, sessionItem == item.id else { return }
+        guard let s = session, let item = selectedItem, sessionItem == item.id, !isLoading else { return }
         let ticket = renderTicket.next()
         let settings = item.settings
         printInfo = settings.printSpec.isValid ? Engine.printInfo(s, settings: settings, spec: settings.printSpec) : nil
@@ -330,7 +357,7 @@ final class AppModel: ObservableObject {
                     }
                 }
             } else {
-                preview = s.original; previewMode = .original
+                show(s.original, mode: .original, ticket: ticket)
             }
             return
         }
@@ -359,12 +386,43 @@ final class AppModel: ObservableObject {
                 }
             }
             let result = image
-            DispatchQueue.main.async {
-                if self.renderTicket.isCurrent(ticket) {
-                    self.preview = result
-                    self.previewMode = mode
-                }
-            }
+            DispatchQueue.main.async { self.show(result, mode: mode, ticket: ticket) }
+        }
+    }
+
+    /// Puts a newly drawn picture on screen. After a rotation it waits for the turning animation to finish,
+    /// then swaps the turned old picture for the new upright one in the same frame, so nothing jumps.
+    private func show(_ image: CGImage?, mode: ViewMode, ticket: Int) {
+        let wait = turnEnds.timeIntervalSinceNow
+        if pendingTurns != 0 && wait > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.show(image, mode: mode, ticket: ticket) }
+            return
+        }
+        guard renderTicket.isCurrent(ticket) else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            preview = image
+            previewMode = mode
+            pendingTurns = 0
+            standIn = nil
+        }
+    }
+
+    /// Keeps a sharp copy of a page's cleaned picture to show at once the next time it opens.
+    private func saveStandIn(for id: UUID?) {
+        guard let id, let item = items.first(where: { $0.id == id }), previewMode == .cleaned, let image = preview else { return }
+        let url = item.standInURL
+        thumbs.async {
+            let longest = Double(max(image.width, image.height))
+            let scale = min(1, 1400 / longest)
+            let w = Int(Double(image.width) * scale), h = Int(Double(image.height) * scale)
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            if let small = ctx.makeImage() { _ = Engine.write(small, to: url, type: .jpeg, quality: 0.8) }
         }
     }
 
@@ -422,7 +480,14 @@ final class AppModel: ObservableObject {
             item.quad = nil
         }
         item.rotation = (item.rotation + 3) % 4   // a quarter turn counter-clockwise, like Photos
-        loadSession()
+        // turn the picture on screen smoothly while the new one is drawn
+        if preview != nil {
+            turnEnds = Date().addingTimeInterval(0.3)
+            withAnimation(.easeInOut(duration: 0.3)) { pendingTurns += 1 }
+            loadSession(keepPicture: true)
+        } else {
+            loadSession()
+        }
     }
 
     func setCorners(_ quad: [CGPoint]) {
