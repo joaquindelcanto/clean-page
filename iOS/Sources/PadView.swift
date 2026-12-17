@@ -147,8 +147,8 @@ private struct PadEditor: View {
                 .frame(maxWidth: 520)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { model.rotateSelected() } label: { Image(systemName: "rotate.right") }
-                    .accessibilityLabel("Rotate a quarter turn")
+                Button { model.rotateSelected() } label: { Image(systemName: "rotate.left") }
+                    .accessibilityLabel("Rotate left a quarter turn")
                     .disabled(!model.hasSession)
                 Button { model.showShare = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
                     .labelStyle(.titleAndIcon)

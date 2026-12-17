@@ -62,7 +62,7 @@ private struct PhoneEditor: View {
                 toolButton("Color", "slider.horizontal.3", selected: tool == .color) { toggle(.color) }
                 toolButton("Print Size", "printer", selected: tool == .print) { toggle(.print) }
                 toolButton("Corners", "perspective", selected: false) { model.showCorners = true }
-                toolButton("Rotate", "rotate.right", selected: false) { model.rotateSelected() }
+                toolButton("Rotate", "rotate.left", selected: false) { model.rotateSelected() }
             }
             .padding(.horizontal, 6)
             .padding(.top, 6)

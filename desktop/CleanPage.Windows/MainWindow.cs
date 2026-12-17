@@ -92,7 +92,9 @@ public sealed class MainWindow : Window
             viewBar.Children.Add(b);
             previous = b;
         }
-        rotateButton = IconBtn(Glyph.Rotate, "Rotate the photo a quarter turn clockwise (Ctrl+R)", () => Model.RotateSelected());
+        rotateButton = IconBtn(Glyph.Rotate, "Rotate the photo a quarter turn counter-clockwise (Ctrl+R)", () => Model.RotateSelected());
+        if (rotateButton.Content is TextBlock rotateGlyph)   // the font's Rotate arrow turns right; mirror it to point left
+        { rotateGlyph.RenderTransformOrigin = new Point(0.5, 0.5); rotateGlyph.RenderTransform = new ScaleTransform(-1, 1); }
         var moreButton = IconBtn(Glyph.More, "More", () => { });
         moreButton.ContextMenu = MainMenu();
         moreButton.Click += (_, _) => { moreButton.ContextMenu.PlacementTarget = moreButton; moreButton.ContextMenu.Placement = PlacementMode.Bottom; moreButton.ContextMenu.IsOpen = true; };

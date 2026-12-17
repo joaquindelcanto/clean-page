@@ -228,7 +228,7 @@ public sealed class MainWindow
         header.SetTitleWidget(viewBar);
 
         header.PackEnd(MainMenuButton());
-        rotateButton = IconBtn("object-rotate-right-symbolic", "Rotate the photo a quarter turn clockwise (Ctrl+R)", () => Model.RotateSelected());
+        rotateButton = IconBtn("object-rotate-left-symbolic", "Rotate the photo a quarter turn counter-clockwise (Ctrl+R)", () => Model.RotateSelected());
         header.PackEnd(rotateButton);
 
         // the preview, with a spinner or a message on top when there is nothing to show

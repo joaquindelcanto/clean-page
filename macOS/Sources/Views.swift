@@ -209,10 +209,10 @@ struct PreviewPane: View {
                     Button {
                         model.rotateSelected()
                     } label: {
-                        Label("Rotate", systemImage: "rotate.right")
+                        Label("Rotate", systemImage: "rotate.left")
                     }
                     .keyboardShortcut("r", modifiers: .command)
-                    .help("Rotate the photo a quarter turn clockwise (⌘R)")
+                    .help("Rotate the photo a quarter turn counter-clockwise (⌘R)")
                     .disabled(model.isLoading || model.selectedItem == nil)
                     Spacer()
                     if model.isLoading {

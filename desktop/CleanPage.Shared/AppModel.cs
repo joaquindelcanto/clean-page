@@ -461,20 +461,20 @@ public sealed class AppModel
 
     // MARK: rotation
 
-    /// Turn the selected photo a quarter turn clockwise.
+    /// Turn the selected photo a quarter turn counter-clockwise (left), like Photos.
     public void RotateSelected()
     {
         if (SelectedItem is not { } item || EditingCorners) return;
         if (item.Quad is { Length: 8 } q && Session is { } s)
         {
-            // carry hand-placed corners along with the photo: (x, y) -> (height - y, x)
-            float h = s.PhotoHeight;
+            // carry hand-placed corners along with the photo: (x, y) -> (y, width - x)
+            float w = s.PhotoWidth;
             var turned = new float[8];
-            for (int i = 0; i < 4; i++) { turned[2 * i] = h - q[2 * i + 1]; turned[2 * i + 1] = q[2 * i]; }
-            item.Quad = new[] { turned[6], turned[7], turned[0], turned[1], turned[2], turned[3], turned[4], turned[5] };
+            for (int i = 0; i < 4; i++) { turned[2 * i] = q[2 * i + 1]; turned[2 * i + 1] = w - q[2 * i]; }
+            item.Quad = new[] { turned[2], turned[3], turned[4], turned[5], turned[6], turned[7], turned[0], turned[1] };
         }
         else item.Quad = null;
-        item.Rotation = (item.Rotation + 1) % 4;
+        item.Rotation = (item.Rotation + 3) % 4;   // a quarter turn counter-clockwise, like Photos
         Notify(Change.Rows);
         LoadSession();
     }

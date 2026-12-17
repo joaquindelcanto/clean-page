@@ -399,14 +399,14 @@ final class AppModel: ObservableObject {
     func rotateSelected() {
         guard let item = selectedItem else { return }
         if let q = item.quad, q.count == 4, hasSession, photoSize.height > 0 {
-            // carry hand-placed corners along with the photo: (x, y) -> (height - y, x)
-            let h = photoSize.height
-            let turned = q.map { CGPoint(x: h - $0.y, y: $0.x) }
-            item.quad = [turned[3], turned[0], turned[1], turned[2]]
+            // carry hand-placed corners along with the photo: (x, y) -> (y, width - x)
+            let w = photoSize.width
+            let turned = q.map { CGPoint(x: $0.y, y: w - $0.x) }
+            item.quad = [turned[1], turned[2], turned[3], turned[0]]
         } else {
             item.quad = nil
         }
-        item.rotation = (item.rotation + 1) % 4
+        item.rotation = (item.rotation + 3) % 4   // a quarter turn counter-clockwise, like Photos
         loadSession()
     }
 
