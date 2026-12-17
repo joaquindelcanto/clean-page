@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 17, 2026 (pre-filled release form from `docs/NEXT-RELEASE.md`; desktop apps keep their own copy of each photo).
+Last updated: December 17, 2026 (dashboard refreshed every 3 hours by a scheduled task; pre-filled release form from `docs/NEXT-RELEASE.md`; desktop apps keep their own copy of each photo).
 
 ---
 
@@ -52,7 +52,7 @@ The Mac jobs run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Si
 
 ## 4. Publishing a new version
 
-**Shortcut:** the "Clean Page builds" dashboard in Claude (https://claude.ai/artifact/Sw5Aah8LVubr3qeMSTwLd3) has a "Next desktop release" section with the version and release notes from `docs/NEXT-RELEASE.md`. Its **Review and publish on GitHub** button opens GitHub's new-release form with the tag, title and notes already filled in (steps 2 to 4 below); check them and click **Publish release**. Without the dashboard, the same link can be made with `python3 tools/dashboard_data.py <folder>` (`release.json`), or follow the steps by hand:
+**Shortcut:** the "Clean Page builds" dashboard in Claude (https://claude.ai/artifact/Sw5Aah8LVubr3qeMSTwLd3, refreshed every 3 hours by a scheduled task in Claude, steps in `tools/REFRESH-DASHBOARD.md`) has a "Next desktop release" section with the version and release notes from `docs/NEXT-RELEASE.md`. Its **Review and publish on GitHub** button opens GitHub's new-release form with the tag, title and notes already filled in (steps 2 to 4 below); check them and click **Publish release**. Without the dashboard, the same link can be made with `python3 tools/dashboard_data.py <folder>` (`release.json`), or follow the steps by hand:
 
 1. Make sure the latest code is on GitHub and its build on the Actions page is green.
 2. On GitHub, go to Releases > **Draft a new release**.

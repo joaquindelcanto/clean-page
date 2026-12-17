@@ -7,14 +7,16 @@ using the `gh` command, and writes three JSON files into the folder given as the
   builds.json     every build per platform (releases, TestFlight uploads, builds under way), newest first,
                   plus a "Next build" row for each app with changes that no build has picked up yet
   changes.json    the changes in each build, and the upcoming ones, per platform
+  refresh.json    when this data was collected and when the next scheduled refresh is due (every 3 hours)
   release.json    the next desktop release: version, notes (from docs/NEXT-RELEASE.md) and a link that opens
                   GitHub's new-release form already filled in, for the owner to review and publish
 Run it from the repository folder:  python3 tools/dashboard_data.py /tmp/dash
 """
 import json, os, re, subprocess, sys, urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 REPO = "joaquindelcanto/clean-page"
+REFRESH_HOURS = 3        # how often the scheduled task "Refresh the Clean Page builds dashboard" runs
 PLATFORMS = ["Mac", "Windows", "Ubuntu", "iPhone & iPad"]
 CHANNEL = {"Mac": "GitHub release (.dmg), in-app updates", "Windows": "GitHub release (.zip)",
            "Ubuntu": "GitHub release (.deb)", "iPhone & iPad": "TestFlight"}
@@ -218,8 +220,14 @@ def main(out):
     meta = [{"label": "dashboard_data.py", "value": code, "type": "code", "lang": "python"},
             {"label": "Source", "value": f"GitHub repository {REPO}: releases, Actions runs and logs, git history"},
             {"label": "Collected", "value": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}]
+    # when this was collected, and when the scheduled task (every REFRESH_HOURS) should next run
+    now_dt = datetime.now(timezone.utc).replace(microsecond=0)
+    refresh_rows = [{"refreshedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "nextAt": (now_dt + timedelta(hours=REFRESH_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "everyHours": REFRESH_HOURS}]
+
     for name, rows in (("platforms", platform_rows), ("builds", build_rows), ("changes", change_rows),
-                       ("release", release_rows)):
+                       ("release", release_rows), ("refresh", refresh_rows)):
         with open(os.path.join(out, name + ".json"), "w") as f:
             json.dump({"rows": rows, "meta": meta}, f, indent=1)
     print(len(platform_rows), "platforms,", len(build_rows), "builds,", len(change_rows), "changes")
