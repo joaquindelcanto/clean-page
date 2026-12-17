@@ -154,8 +154,19 @@ struct ZoomableImage: View {
 
     @State private var scale: CGFloat = 1
     @State private var offset: CGSize = .zero
-    @GestureState private var pinch: CGFloat = 1
-    @GestureState private var drag: CGSize = .zero
+    // when a pinch or drag ends, what the finger left glides into place instead of jumping
+    private static let settleSpring = Animation.spring(response: 0.32, dampingFraction: 0.86)
+    @GestureState(resetTransaction: Transaction(animation: ZoomableImage.settleSpring)) private var pinch: CGFloat = 1
+    @GestureState(resetTransaction: Transaction(animation: ZoomableImage.settleSpring)) private var drag: CGSize = .zero
+
+    /// The size shown while pinching: past the smallest (whole picture) or largest zoom it gives way only a
+    /// little, like a rubber band, then springs back when the fingers lift.
+    private var shownScale: CGFloat {
+        let s = scale * pinch
+        if s < 1 { return 1 - (1 - s) * 0.4 }
+        if s > 8 { return 8 + (s - 8) * 0.3 }
+        return s
+    }
     @State private var container: CGSize = .zero
     @State private var aspect: CGSize = CGSize(width: 3, height: 4)
 
@@ -177,7 +188,7 @@ struct ZoomableImage: View {
                         .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
                         .rotationEffect(.degrees(-90 * Double(turns)))
                         .scaleEffect(turnScale)
-                        .scaleEffect(scale * pinch)
+                        .scaleEffect(shownScale)
                         .offset(x: offset.width + drag.width, y: offset.height + drag.height)
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
                 }
@@ -185,7 +196,7 @@ struct ZoomableImage: View {
             .background {
                 // where the picture area and the picture are on screen, for the page's open and close animation
                 let area = geo.frame(in: .global)
-                let s = scale * pinch
+                let s = shownScale
                 let shown = CGRect(x: area.minX + area.width / 2 - rect.width * s / 2 + offset.width + drag.width,
                                    y: area.minY + area.height / 2 - rect.height * s / 2 + offset.height + drag.height,
                                    width: rect.width * s, height: rect.height * s)
@@ -203,8 +214,10 @@ struct ZoomableImage: View {
             MagnifyGesture()
                 .updating($pinch) { v, state, _ in state = v.magnification }
                 .onEnded { v in
-                    scale = min(max(scale * v.magnification, 1), 8)
-                    settle()
+                    withAnimation(Self.settleSpring) {
+                        scale = min(max(scale * v.magnification, 1), 8)
+                        settle()
+                    }
                 }
         )
         .simultaneousGesture(
@@ -212,8 +225,10 @@ struct ZoomableImage: View {
                 .updating($drag) { v, state, _ in if scale > 1.01 { state = v.translation } }
                 .onEnded { v in
                     guard scale > 1.01 else { return }
-                    offset = CGSize(width: offset.width + v.translation.width, height: offset.height + v.translation.height)
-                    settle()
+                    withAnimation(Self.settleSpring) {
+                        offset = CGSize(width: offset.width + v.translation.width, height: offset.height + v.translation.height)
+                        settle()
+                    }
                 }
         )
         .onTapGesture(count: 2) {

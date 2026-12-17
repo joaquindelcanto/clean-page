@@ -142,8 +142,8 @@ final class PageAnimator: NSObject, ObservableObject {
     private var from: CGFloat = 0, to: CGFloat = 0, start: CFTimeInterval = 0
     private var done: (() -> Void)?
     private let slow: Double = UserDefaults.standard.bool(forKey: "CPSlow") ? 8 : 1
-    private var duration: Double { 0.5 * slow }
-    private var omega: Double { 12 / slow }          // stiffness: about 95% of the way in 0.4 s
+    private var duration: Double { 0.34 * slow }
+    private var omega: Double { 18 / slow }          // stiffness: about 95% of the way in a quarter of a second
 
     /// Jumps straight to a value, stopping any movement (its completion isn't called).
     func set(_ value: CGFloat) {
