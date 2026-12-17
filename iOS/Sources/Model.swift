@@ -185,8 +185,11 @@ final class AppModel: ObservableObject {
         if d.bool(forKey: "CPAnimate") {
             // `-CPAnimate YES -CPSlow YES`: open the first page from the grid and close it again, slowly, so the
             // build check can photograph the animation step by step
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let first = self.items.first { self.openPage(first.id) } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.closePage() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {     // start from the grid, whatever opened before
+                self.flight = nil; self.pageShown = nil; self.pageProgress = 0; self.selection = nil
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if let first = self.items.first { self.openPage(first.id) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 18) { self.closePage() }
             return
         }
         guard let s = d.string(forKey: "CPOpen"), let id = UUID(uuidString: s) else { return }
