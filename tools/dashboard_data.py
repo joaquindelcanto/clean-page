@@ -106,7 +106,8 @@ def main(out):
             label = tag.lstrip("v")
             rng = f"{prev}..{tag}" if prev else tag
             items = [c for c in commits(rng) if p in c[3]][-20:]
-            build_rows.append({"platform": p, "build": label, "date": date, "state": state, "url": url, "changes": len(items)})
+            build_rows.append({"platform": p, "build": label, "date": date, "state": state, "url": url, "changes": len(items),
+                               "summary": "\n".join(t for _, _, t, _ in reversed(items))})
             for sha, cdate, title, _ in reversed(items):
                 change_rows.append({"platform": p, "build": label, "date": cdate, "change": title, "commit": sha[:7],
                                     "url": f"https://github.com/{REPO}/commit/{sha}"})
@@ -129,7 +130,8 @@ def main(out):
         rng = f"{prev_sha}..{run['head_sha']}" if prev_sha else run["head_sha"]
         items = [c for c in commits(rng) if "iPhone & iPad" in c[3]] if state != "Failed" else []
         build_rows.append({"platform": "iPhone & iPad", "build": label, "date": run["created_at"], "state": state,
-                           "url": run["html_url"], "changes": len(items)})
+                           "url": run["html_url"], "changes": len(items),
+                           "summary": "\n".join(t for _, _, t, _ in reversed(items[-20:]))})
         for sha, cdate, title, _ in reversed(items[-20:]):
             change_rows.append({"platform": "iPhone & iPad", "build": label, "date": cdate, "change": title, "commit": sha[:7],
                                 "url": f"https://github.com/{REPO}/commit/{sha}"})
@@ -170,6 +172,7 @@ def main(out):
             "building": building["build"] if building else "",
             "check": check, "checkDate": check_date, "checkUrl": check_url,
             "upcoming": sum(1 for c in change_rows if c["platform"] == p and c["build"] == "Upcoming"),
+            "upcomingList": "\n".join(c["change"] for c in change_rows if c["platform"] == p and c["build"] == "Upcoming"),
         })
 
     code = open(__file__).read()

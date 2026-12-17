@@ -248,6 +248,10 @@ struct CameraScreen: View {
     @State private var showTips = false
 
     private static let yellow = Color(red: 1, green: 0.84, blue: 0.04)
+    private static let green = Color(red: 0.2, green: 0.85, blue: 0.35)
+
+    /// The page is found, held still, and (when shooting down at a table) the phone is level: ready to shoot.
+    private var wellPlaced: Bool { camera.quad != nil && camera.steady && (!camera.nearlyFlat || camera.level) }
 
     var body: some View {
         GeometryReader { geo in
@@ -356,7 +360,7 @@ struct CameraScreen: View {
     }
 
     private var outline: some View {
-        SmoothOutline(target: camera.quad, color: Self.yellow)
+        SmoothOutline(target: camera.quad, color: wellPlaced ? Self.green : Self.yellow)
     }
 
     /// A dot that rolls toward the low side; centred when the phone is flat above the page.
@@ -393,7 +397,7 @@ struct CameraScreen: View {
                     Circle().stroke(.white, lineWidth: 5).frame(width: 80, height: 80)
                     Circle()
                         .trim(from: 0, to: camera.holdProgress)
-                        .stroke(Self.yellow, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .stroke(wellPlaced ? Self.green : Self.yellow, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .frame(width: 80, height: 80)
                     Circle().fill(.white).frame(width: 64, height: 64).scaleEffect(camera.capturing ? 0.85 : 1)
