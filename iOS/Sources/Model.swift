@@ -112,6 +112,8 @@ final class AppModel: ObservableObject {
     @Published var showGuide = false
     @Published var showCorners = false
     @Published var requestedTool: EditTool?          // a panel the iPhone editor should open when it appears
+    @Published var namingItem: PhotoItem?            // a new page waiting for its name (asked right after adding it)
+    private var nameAfterCamera: PhotoItem?
 
     // What the Share sheet makes. Kept between launches.
     @Published var shareMain: Bool { didSet { UserDefaults.standard.set(shareMain, forKey: "shareMain") } }
@@ -154,6 +156,7 @@ final class AppModel: ObservableObject {
             case "corners": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showCorners = true }
             case "print": self.requestedTool = .print
             case "framing": self.requestedTool = .framing
+            case "name": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.namingItem = self.selectedItem }
             default: break
             }
         }
@@ -221,7 +224,19 @@ final class AppModel: ObservableObject {
         loadThumbnail(item)
         viewMode = .cleaned
         selection = id
+        // ask for a name once the camera or photo picker has gone away
+        if showCamera {
+            nameAfterCamera = item
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.namingItem = item }
+        }
         return true
+    }
+
+    /// Called when the camera screen has finished closing.
+    func cameraClosed() {
+        if let item = nameAfterCamera, items.contains(where: { $0.id == item.id }) { namingItem = item }
+        nameAfterCamera = nil
     }
 
     func rename(_ item: PhotoItem, to name: String) {
@@ -333,7 +348,7 @@ final class AppModel: ObservableObject {
                 } else {
                     image = buffer.cgImage()
                 }
-                // the Projects grid shows each page as it was last cleaned
+                // the Pages grid shows each page as it was last cleaned
                 if mode == .cleaned && !full, self.renderTicket.isCurrent(ticket) {
                     let scale = 400.0 / Double(max(buffer.width, buffer.height))
                     let small = scale < 1 ? buffer.resized(width: Int(Double(buffer.width) * scale), height: Int(Double(buffer.height) * scale)) : buffer

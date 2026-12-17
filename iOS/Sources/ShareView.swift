@@ -56,7 +56,7 @@ struct ShareView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 } footer: {
-                    Text("Share opens Instagram, Messages, AirDrop and more. Your original photo stays in the project.")
+                    Text("Share opens Instagram, Messages, AirDrop and more. Your original photo stays in Clean Page.")
                         .frame(maxWidth: .infinity)
                         .multilineTextAlignment(.center)
                         .padding(.top, 8)

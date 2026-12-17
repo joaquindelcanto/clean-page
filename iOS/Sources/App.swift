@@ -36,8 +36,11 @@ struct RootView: View {
         Group {
             if sizeClass == .regular { PadRootView() } else { PhoneRootView() }
         }
-        .fullScreenCover(isPresented: $model.showCamera) {
+        .fullScreenCover(isPresented: $model.showCamera, onDismiss: { model.cameraClosed() }) {
             CameraScreen().environmentObject(model)
+        }
+        .fullScreenCover(item: $model.namingItem) { item in
+            NamePageView(item: item).environmentObject(model)
         }
         .photosPicker(isPresented: $model.showLibrary, selection: $pickerItem, matching: .images, preferredItemEncoding: .current)
         .onChange(of: pickerItem) { _, item in

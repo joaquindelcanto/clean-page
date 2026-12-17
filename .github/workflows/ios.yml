@@ -104,12 +104,14 @@ jobs:
             run "$UDID" "$TAG-framing" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen framing
             run "$UDID" "$TAG-corners" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen corners
             run "$UDID" "$TAG-share" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen share
+            run "$UDID" "$TAG-name" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen name
             if [ "$DEVICE" = "iPhone 13 mini" ]; then   # again in Dark Mode with the largest standard text size
               xcrun simctl ui "$UDID" appearance dark || true
               xcrun simctl ui "$UDID" content_size extra-extra-extra-large || true
               run "$UDID" "$TAG-bigtext-projects"
               run "$UDID" "$TAG-bigtext-framing" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen framing
               run "$UDID" "$TAG-bigtext-print" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen print
+              run "$UDID" "$TAG-bigtext-name" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen name
             fi
             limit 60 xcrun simctl shutdown "$UDID" || true
           done

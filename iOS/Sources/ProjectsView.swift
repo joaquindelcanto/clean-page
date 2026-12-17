@@ -12,10 +12,16 @@ struct ProjectsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 14) {
+                // "Pages" with the count on the same line, in place of the system's large title
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("Pages").font(.largeTitle.bold())
+                    Text(String(model.items.count)).font(.title2).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(model.items.count == 1 ? "Pages, 1 page" : "Pages, \(model.items.count) pages")
+                .accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(model.items) { item in
                         ProjectCell(item: item, selecting: selecting, picked: picked.contains(item.id))
@@ -44,7 +50,8 @@ struct ProjectsView: View {
             .padding(.bottom, 24)
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("Projects")
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(selecting ? "Done" : "Select") {
@@ -86,11 +93,6 @@ struct ProjectsView: View {
         } message: {
             Text("This name is used for the pictures you save and share.")
         }
-    }
-
-    private var subtitle: String {
-        let n = model.items.count
-        return (n == 1 ? "1 page" : "\(n) pages") + " · tap one to keep working on it"
     }
 
     private func tap(_ item: PhotoItem) {

@@ -78,7 +78,7 @@ private struct PadSidebar: View {
                 }
             }
         }
-        .navigationTitle("Projects")
+        .navigationTitle("Pages")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { model.showGuide = true } label: { Image(systemName: "questionmark.circle") }
