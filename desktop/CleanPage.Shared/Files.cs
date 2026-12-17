@@ -115,6 +115,15 @@ public static class Pdf
 public static class Names
 {
     /// The photo's file name without extension and without a leading "[ORIGINAL] ".
+    /// A file size the way people read it, for example "4.2 MB".
+    public static string FileSize(long bytes)
+    {
+        string[] units = { "bytes", "KB", "MB", "GB", "TB" };
+        double v = bytes; int u = 0;
+        while (v >= 1000 && u < units.Length - 1) { v /= 1000; u++; }
+        return u == 0 ? $"{bytes} bytes" : v < 10 ? $"{v:0.0} {units[u]}" : $"{v:0} {units[u]}";
+    }
+
     public static string BaseName(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);

@@ -575,7 +575,7 @@ public sealed class MainWindow
         try
         {
             var f = await dialog.SelectFolderAsync(Window);
-            if (f?.GetPath() is { } p) { Model.CustomFolder = p; inspector.Update(Change.Preferences); }
+            if (f?.GetPath() is { } p) Model.SetSaveFolder(p);
         }
         catch (GLib.GException) { }
     }

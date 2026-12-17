@@ -36,7 +36,7 @@ public sealed class Welcome
         var steps = new UniformGrid3(
             Step(1, "Add photos", "Drop photos or a whole folder here, or click Choose Photos."),
             Step(2, "Check each one", "The page is straightened, whitened and framed for you. Fine-tune anything on the right."),
-            Step(3, "Save", "Clean copies go into a “Cleaned” folder. Your originals are never changed."));
+            Step(3, "Save", "Clean copies go into Pictures › Clean Page. Your own photo files are never changed."));
 
         var choose = Btn("Choose Photos…", () => { close?.Invoke(); win.ChoosePhotos(); }, accent: true);
         choose.Padding = new Thickness(20, 8, 20, 9);

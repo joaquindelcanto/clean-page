@@ -425,8 +425,11 @@ enum Engine {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    /// How a saved copy of the photo as taken is named: "[ORIGINAL] name.jpg" or "name original.jpg".
+    enum OriginalNaming { case prefixed, suffixed }
+
     static func export(_ s: PageSession, settings: PhotoSettings, source: URL, name: String, folder: URL?, instagram: Bool, png: Bool,
-                       print: PrintSpec? = nil, printPDF: Bool = false) -> [URL]? {
+                       print: PrintSpec? = nil, printPDF: Bool = false, original: OriginalNaming? = nil) -> [URL]? {
         let dir = folder ?? source.deletingLastPathComponent().appendingPathComponent("Cleaned", isDirectory: true)
         do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch { return nil }
         let base = safeName(name, fallback: source)
@@ -460,6 +463,14 @@ enum Engine {
                     if writePDF(cg, width: info.width, height: info.height, to: pdfURL, title: base) { written.append(pdfURL) }
                 }
             }
+        }
+        if let naming = original {
+            // the photo exactly as it was taken, copied byte for byte
+            let ext = source.pathExtension.isEmpty ? "jpg" : source.pathExtension
+            let fileName = (naming == .prefixed ? "[ORIGINAL] " + base : base + " original") + "." + ext
+            let url = dir.appendingPathComponent(fileName)
+            try? FileManager.default.removeItem(at: url)
+            if (try? FileManager.default.copyItem(at: source, to: url)) != nil { written.append(url) }
         }
         return written
     }

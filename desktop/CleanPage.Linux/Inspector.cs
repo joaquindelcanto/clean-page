@@ -15,7 +15,6 @@ public sealed class Inspector
 
     readonly Box photoBox;
     readonly Adw.EntryRow nameRow = Adw.EntryRow.New();
-    readonly Adw.SwitchRow renameRow = Adw.SwitchRow.New();
     readonly ToggleButton centerButton = ToggleButton.NewWithLabel("Center artwork");
     readonly ToggleButton keepButton = ToggleButton.NewWithLabel("Keep page");
     readonly Adw.PreferencesRow framingRow = Adw.PreferencesRow.New();
@@ -27,7 +26,9 @@ public sealed class Inspector
     readonly Adw.SpinRow printW = Adw.SpinRow.NewWithRange(0.5, 100, 0.25), printH = Adw.SpinRow.NewWithRange(0.5, 100, 0.25);
     readonly Adw.SwitchRow matchRow = Adw.SwitchRow.New();
     readonly Button applyAll;
-    readonly Adw.SwitchRow igRow = Adw.SwitchRow.New(), pngRow = Adw.SwitchRow.New(), printRow = Adw.SwitchRow.New(), pdfRow = Adw.SwitchRow.New();
+    readonly Adw.SwitchRow igRow = Adw.SwitchRow.New(), pngRow = Adw.SwitchRow.New(), printRow = Adw.SwitchRow.New(), pdfRow = Adw.SwitchRow.New(),
+        originalRow = Adw.SwitchRow.New(), prefixRow = Adw.SwitchRow.New();
+    readonly Label storage = Ui.Text(""), importing = Ui.Text("");
     readonly Adw.ActionRow folderRow = Adw.ActionRow.New();
     readonly Button useDefault, saveAll, saveOne, openFolder;
     readonly Label message = Ui.Text("");
@@ -42,17 +43,7 @@ public sealed class Inspector
         nameGroup.SetTitle("Name");
         nameRow.SetTitle("Name for the saved files");
         nameRow.OnChanged += (_, _) => { if (!syncing) Model.Rename(nameRow.GetText()); };
-        nameRow.OnEntryActivated += (_, _) => { if (Model.Prefs.RenameOriginals && Model.SelectedItem is { } i) Model.RenameOriginal(i); };
-        renameRow.SetTitle("Also rename the original file");
-        renameRow.OnNotify += (_, a) =>
-        {
-            if (syncing || a.Pspec.GetName() != "active") return;
-            Model.Prefs.RenameOriginals = renameRow.GetActive();
-            Model.SavePrefs();
-            if (Model.Prefs.RenameOriginals && Model.SelectedItem is { } i) Model.RenameOriginal(i);
-        };
         nameGroup.Add(nameRow);
-        nameGroup.Add(renameRow);
 
         // Framing
         var framingGroup = Adw.PreferencesGroup.New();
@@ -167,12 +158,17 @@ public sealed class Inspector
         Pref(pngRow, v => Model.Prefs.AlsoPNG = v);
         Pref(printRow, v => Model.Prefs.PrintEnabled = v);
         Pref(pdfRow, v => Model.Prefs.PrintPDF = v);
+        originalRow.SetTitle("Original photo");
+        originalRow.SetSubtitle("A copy of the photo exactly as it was taken");
+        prefixRow.SetTitle("Start its name with [ORIGINAL]");
+        Pref(originalRow, v => Model.Prefs.AlsoOriginal = v);
+        Pref(prefixRow, v => Model.Prefs.OriginalPrefix = v);
         folderRow.SetTitle("Save to");
         var choose = Btn("Choose…", () => win.ChooseFolder());
         choose.Valign = Align.Center;
-        useDefault = Btn("Default", () => { Model.CustomFolder = null; Update(Change.Preferences); });
+        useDefault = Btn("Default", () => Model.SetSaveFolder(null));
         useDefault.Valign = Align.Center;
-        useDefault.TooltipText = "Save in a “Cleaned” folder next to each original";
+        useDefault.TooltipText = "Save in Pictures › Clean Page";
         folderRow.AddSuffix(useDefault);
         folderRow.AddSuffix(choose);
         saveGroup.Add(folderRow);
@@ -182,7 +178,10 @@ public sealed class Inspector
         openFolder = Btn("Open Folder", () => { if (Model.LastExportFolder is { } f) win.OpenFolder(f); }, "flat");
         var status = HBox(6, spinner, message);
         message.Hexpand = true;
-        var saveBox = VBox(10, saveGroup, saveAll, saveOne, status, openFolder);
+        storage.AddCssClass("dim-label");
+        storage.AddCssClass("caption");
+        importing.AddCssClass("caption");
+        var saveBox = VBox(10, saveGroup, saveAll, saveOne, status, openFolder, importing, storage);
 
         var all = VBox(24, photoBox, saveBox);
         Margins(all, 18);
@@ -238,10 +237,6 @@ public sealed class Inspector
             {
                 var s = item.Settings;
                 if (nameRow.GetText() != item.Name) nameRow.SetText(item.Name);
-                renameRow.SetActive(Model.Prefs.RenameOriginals);
-                renameRow.SetSubtitle(Model.Prefs.RenameOriginals
-                    ? "The original photo is renamed to match when you press Enter or save."
-                    : "The original photo keeps its name.");
                 centerButton.Active = !s.KeepPage;
                 keepButton.Active = s.KeepPage;
                 framingNote.SetText(s.KeepPage ? "Keeps the whole page, including its empty space." : "Centers the artwork inside an even margin.");
@@ -267,8 +262,15 @@ public sealed class Inspector
             printRow.SetActive(Model.Prefs.PrintEnabled);
             pdfRow.SetActive(Model.Prefs.PrintPDF);
             pdfRow.Visible = Model.Prefs.PrintEnabled;
+            originalRow.SetActive(Model.Prefs.AlsoOriginal);
+            prefixRow.SetActive(Model.Prefs.OriginalPrefix);
+            prefixRow.Visible = Model.Prefs.AlsoOriginal;
+            prefixRow.SetSubtitle(Model.Prefs.OriginalPrefix ? "Saved as “[ORIGINAL] name”" : "Saved as “name original”");
             folderRow.SetSubtitle(Model.DestinationNote);
-            useDefault.Visible = Model.CustomFolder != null;
+            useDefault.Visible = !string.IsNullOrEmpty(Model.Prefs.SaveFolder);
+            storage.SetText(Model.StorageNote);
+            importing.SetText(Model.ImportingNote);
+            importing.Visible = Model.Importing > 0;
             saveAll.SetLabel(Model.SaveAllTitle);
             saveAll.Sensitive = !Model.Exporting && Model.Items.Count > 0;
             saveOne.Visible = Model.Items.Count > 1;

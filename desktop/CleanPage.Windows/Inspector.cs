@@ -18,8 +18,7 @@ public sealed class Inspector
 
     readonly StackPanel photoPanel;
     readonly TextBox nameBox = new() { Padding = new Thickness(8, 5, 8, 6) };
-    readonly CheckBox renameBox = new() { Content = "Also rename the original file" };
-    readonly TextBlock renameNote = Text("", 12, true);
+    readonly TextBlock nameNote = Text("The name is used for the saved files.", 12, true);
     readonly ToggleButton center, keep;
     readonly TextBlock framingNote = Text("", 12, true);
     readonly Slider margin, whitening, contrast, vividness;
@@ -31,7 +30,10 @@ public sealed class Inspector
     readonly TextBlock printSummary = Text("", 12, true);
     readonly Button applyAll;
     readonly CheckBox igBox = new() { Content = "3:4 version for Instagram" }, pngBox = new() { Content = "Transparent PNG" },
-                      printBox = new() { Content = "Print size version" }, pdfBox = new() { Content = "Also save as PDF", ToolTip = "A page exactly the print size, ready for a printer or print shop" };
+                      printBox = new() { Content = "Print size version" }, pdfBox = new() { Content = "Also save as PDF", ToolTip = "A page exactly the print size, ready for a printer or print shop" },
+                      originalBox = new() { Content = "Original photo", ToolTip = "A copy of the photo exactly as it was taken" },
+                      prefixBox = new() { Content = "Start its name with [ORIGINAL]" };
+    readonly TextBlock storage = Text("", 12, true), importing = Text("", 12);
     readonly TextBlock folderNote = Text("", 12, true);
     readonly Button useDefault, saveAll, saveOne, openFolder;
     readonly TextBlock message = Text("", 13);
@@ -43,14 +45,7 @@ public sealed class Inspector
 
         // Name
         nameBox.TextChanged += (_, _) => { if (!syncing) Model.Rename(nameBox.Text); };
-        nameBox.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter && Model.Prefs.RenameOriginals && Model.SelectedItem is { } i) Model.RenameOriginal(i); };
-        renameBox.Click += (_, _) =>
-        {
-            Model.Prefs.RenameOriginals = renameBox.IsChecked == true;
-            Model.SavePrefs();
-            if (Model.Prefs.RenameOriginals && Model.SelectedItem is { } i) Model.RenameOriginal(i);
-        };
-        var nameCard = Card(VStack(6, Text("Name for the saved files", 12, true), nameBox, renameBox, renameNote));
+        var nameCard = Card(VStack(6, Text("Name for the saved files", 12, true), nameBox, nameNote));
         ((FrameworkElement)((StackPanel)nameCard.Child).Children[0]).Margin = new Thickness(0, 10, 0, 12);
 
         // Framing
@@ -140,17 +135,21 @@ public sealed class Inspector
         Pref(printBox, v => Model.Prefs.PrintEnabled = v);
         Pref(pdfBox, v => Model.Prefs.PrintPDF = v);
         pdfBox.Margin = new Thickness(24, 0, 0, 6);
-        useDefault = Btn("Use Default", () => { Model.CustomFolder = null; Update(Change.Preferences); });
+        Pref(originalBox, v => Model.Prefs.AlsoOriginal = v);
+        Pref(prefixBox, v => Model.Prefs.OriginalPrefix = v);
+        prefixBox.Margin = new Thickness(24, 0, 0, 6);
+        useDefault = Btn("Use Default", () => Model.SetSaveFolder(null));
         var folderButtons = HStack(6, Btn("Choose Folder…", () => win.ChooseFolder()), useDefault);
         var folderBlock = VStack(6, folderNote, folderButtons);
         folderBlock.Margin = new Thickness(0, 10, 0, 10);
-        var saveCard = Card(VStack(0, igBox, pngBox, printBox, pdfBox), folderBlock);
+        var saveCard = Card(VStack(0, igBox, pngBox, printBox, pdfBox, originalBox, prefixBox), folderBlock);
         saveAll = Btn("Save", () => Model.Export(all: true), accent: true);
         saveOne = Btn("Save This Photo Only", () => Model.Export(all: false));
         openFolder = Btn("Show in File Explorer", () => { if (Model.LastExportFolder is { } f) Open(f); });
         foreach (var b in new[] { saveAll, saveOne }) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Padding = new Thickness(12, 8, 12, 9); }
         openFolder.HorizontalAlignment = HorizontalAlignment.Left;
-        var savePanel = VStack(8, Heading("Save"), saveCard, saveAll, saveOne, saving, message, openFolder);
+        storage.Margin = new Thickness(0, 10, 0, 0);
+        var savePanel = VStack(8, Heading("Save"), saveCard, saveAll, saveOne, saving, message, openFolder, importing, storage);
         saveAll.Margin = new Thickness(0, 12, 0, 0);
 
         var all = VStack(0, photoPanel, savePanel);
@@ -171,10 +170,6 @@ public sealed class Inspector
             {
                 var s = item.Settings;
                 if (nameBox.Text != item.Name) nameBox.Text = item.Name;
-                renameBox.IsChecked = Model.Prefs.RenameOriginals;
-                renameNote.Text = Model.Prefs.RenameOriginals
-                    ? "The original photo is renamed to match when you press Enter or save."
-                    : "The name is used for the saved files. The original photo keeps its name.";
                 center.IsChecked = !s.KeepPage;
                 keep.IsChecked = s.KeepPage;
                 framingNote.Text = s.KeepPage ? "Keeps the whole page, including its empty space." : "Centers the artwork inside an even margin.";
@@ -196,8 +191,15 @@ public sealed class Inspector
             printBox.IsChecked = Model.Prefs.PrintEnabled;
             pdfBox.IsChecked = Model.Prefs.PrintPDF;
             pdfBox.Visibility = Model.Prefs.PrintEnabled ? Visibility.Visible : Visibility.Collapsed;
+            originalBox.IsChecked = Model.Prefs.AlsoOriginal;
+            prefixBox.IsChecked = Model.Prefs.OriginalPrefix;
+            prefixBox.Visibility = Model.Prefs.AlsoOriginal ? Visibility.Visible : Visibility.Collapsed;
+            prefixBox.ToolTip = Model.Prefs.OriginalPrefix ? "Saved as “[ORIGINAL] name”" : "Saved as “name original”";
             folderNote.Text = Model.DestinationNote;
-            useDefault.Visibility = Model.CustomFolder != null ? Visibility.Visible : Visibility.Collapsed;
+            useDefault.Visibility = string.IsNullOrEmpty(Model.Prefs.SaveFolder) ? Visibility.Collapsed : Visibility.Visible;
+            storage.Text = Model.StorageNote;
+            importing.Text = Model.ImportingNote;
+            importing.Visibility = Model.Importing > 0 ? Visibility.Visible : Visibility.Collapsed;
             saveAll.Content = Model.SaveAllTitle;
             saveAll.IsEnabled = !Model.Exporting && Model.Items.Count > 0;
             saveOne.Visibility = Model.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;

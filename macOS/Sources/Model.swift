@@ -9,43 +9,45 @@ final class PhotoItem: ObservableObject, Identifiable {
 
     let id: UUID
     let created: Date
-    @Published var url: URL {          // changes only if the user renames the original file, or it was moved
-        didSet { bookmark = ProjectStore.bookmark(for: url); changed() }
-    }
+    let url: URL                       // Clean Page's own copy of the photo, inside the project folder
+    let originalFileName: String
+    let sourcePath: String?            // where it was imported from (only to notice the same photo added twice)
     @Published var thumbnail: CGImage?
     @Published var settings = PhotoSettings() { didSet { changed() } }
     @Published var status: Status = .new
     @Published var name: String { didSet { changed() } }          // used for the saved files
     @Published var rotation = 0 { didSet { changed() } }          // quarter turns clockwise
     var quad: [CGPoint]? { didSet { changed() } }                 // nil = find the page automatically
-    var missing = false                // the original photo could not be found
-    private var bookmark: Data?
+    var missing = false                // Clean Page's copy of the photo could not be found
     var onChange: (() -> Void)?
 
-    init(url: URL, created: Date = Date()) {
-        self.id = UUID()
+    /// A newly imported photo, already copied into the project folder as `originalFileName`.
+    init(id: UUID, imported source: URL, originalFileName: String, created: Date = Date()) {
+        self.id = id
         self.created = created
-        self.url = url
-        self.name = Engine.baseName(for: url)
-        self.bookmark = ProjectStore.bookmark(for: url)
+        self.originalFileName = originalFileName
+        self.url = ProjectStore.shared.folder(for: id).appendingPathComponent(originalFileName)
+        self.sourcePath = source.path
+        self.name = Engine.baseName(for: source)
     }
 
     /// Reopens a saved project.
-    init(record r: ProjectRecord, url: URL?, freshBookmark: Data?) {
+    init(record r: ProjectRecord, originalFileName: String) {
         self.id = r.id
         self.created = r.created
-        self.url = url ?? URL(fileURLWithPath: r.sourcePath ?? "/")
+        self.originalFileName = originalFileName
+        self.url = ProjectStore.shared.folder(for: r.id).appendingPathComponent(originalFileName)
+        self.sourcePath = r.sourcePath
         self.name = r.name
         self.rotation = r.rotation
         self.quad = r.quad
         self.settings = r.settings
-        self.bookmark = freshBookmark ?? r.sourceBookmark
-        self.missing = url == nil
+        self.missing = !FileManager.default.fileExists(atPath: url.path)
     }
 
     var record: ProjectRecord {
         ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
-                      sourcePath: url.path, sourceBookmark: bookmark)
+                      sourcePath: sourcePath, originalFileName: originalFileName)
     }
 
     private func changed() { onChange?() }
@@ -95,6 +97,8 @@ final class AppModel: ObservableObject {
     @Published var editingCorners = false
     @Published var editQuad: [CGPoint] = []
     @Published var lastExportFolder: URL?
+    @Published var storageUsed: Int64 = 0      // room Clean Page's copies of the photos take
+    @Published var importing = 0               // photos still being copied in
     @Published var showGuide = false        // Help > How to Use Clean Page
 
     // MARK: zoom state
@@ -184,14 +188,23 @@ final class AppModel: ObservableObject {
     private func loadSavedProjects() {
         let store = ProjectStore.shared
         for r in store.loadAll() {
-            let found = store.locateOriginal(r)
-            let item = PhotoItem(record: r, url: found.url, freshBookmark: found.freshBookmark)
+            // projects from before Clean Page kept its own copies only pointed at the photo: dropped (user, Dec 17)
+            guard let file = r.originalFileName else { store.delete(r.id); continue }
+            let item = PhotoItem(record: r, originalFileName: file)
             watch(item)
             items.append(item)
-            if found.freshBookmark != nil { store.save(item.record) }     // the photo was moved: remember where
             loadThumbnail(item)
         }
+        updateStorageUsed()
         DispatchQueue.main.async { if self.selection == nil { self.selection = self.items.first?.id } }
+    }
+
+    /// Works out how much room the photo copies take, in the background.
+    func updateStorageUsed() {
+        thumbs.async {
+            let bytes = ProjectStore.shared.usedBytes()
+            DispatchQueue.main.async { self.storageUsed = bytes }
+        }
     }
 
     /// Save a photo's project shortly after it changes (several quick changes are saved once).
@@ -228,7 +241,7 @@ final class AppModel: ObservableObject {
                 files.append(u)
             }
         }
-        let existing = Set(items.map { $0.url.standardizedFileURL })
+        let existing = Set(items.compactMap { $0.sourcePath.map { URL(fileURLWithPath: $0).standardizedFileURL } })
         var seen = Set<URL>()
         let fresh = files
             .map { $0.standardizedFileURL }
@@ -238,15 +251,31 @@ final class AppModel: ObservableObject {
             }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         guard !fresh.isEmpty else { return }
+        // Clean Page keeps its own copy of each photo, so the user's file can be moved or deleted later.
+        // Copying happens in the background, one photo at a time, and each appears in the list as it's done.
         let now = Date()
-        let newItems = fresh.enumerated().map { PhotoItem(url: $1, created: now.addingTimeInterval(Double($0) * 0.001)) }
-        items.append(contentsOf: newItems)
-        for item in newItems {
-            watch(item)
-            ProjectStore.shared.save(item.record)
-            loadThumbnail(item)
+        importing += fresh.count
+        for (i, source) in fresh.enumerated() {
+            let id = UUID()
+            let created = now.addingTimeInterval(Double(i) * 0.001)
+            thumbs.async {
+                let file = ProjectStore.shared.copyOriginal(from: source, for: id)
+                DispatchQueue.main.async {
+                    self.importing -= 1
+                    guard let file else {
+                        self.message = "“" + source.lastPathComponent + "” couldn't be copied into Clean Page."
+                        return
+                    }
+                    let item = PhotoItem(id: id, imported: source, originalFileName: file, created: created)
+                    self.items.append(item)
+                    self.watch(item)
+                    ProjectStore.shared.save(item.record)
+                    self.loadThumbnail(item)
+                    if self.selection == nil { self.selection = item.id }
+                    if self.importing == 0 { self.updateStorageUsed() }
+                }
+            }
         }
-        if selection == nil { selection = newItems.first?.id }
     }
 
     // Removing asks first (the Delete key, the x on a row, the context menu and Remove All all go through these).
@@ -278,12 +307,12 @@ final class AppModel: ObservableObject {
 
     var removalMessage: String {
         if case .all = removalRequest {
-            return "Their corners and settings will be forgotten. The photo files themselves are not deleted, and nothing you have already saved is affected."
+            return "Clean Page's copies of the photos, with their corners and settings, will be deleted. Your own photo files and anything you've already saved are not affected."
         }
-        return "Its corners and settings will be forgotten. The photo file itself is not deleted, and nothing you have already saved is affected."
+        return "Clean Page's copy of the photo, with its corners and settings, will be deleted. Your own photo file and anything you've already saved are not affected."
     }
 
-    /// Take a photo off the list and forget its saved project. The photo file itself is not touched.
+    /// Take a photo off the list and delete its project, with Clean Page's copy. The user's own file is not touched.
     private func remove(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         pendingSaves[id]?.cancel()
@@ -294,6 +323,7 @@ final class AppModel: ObservableObject {
         if selection == id {
             selection = items.isEmpty ? nil : items[min(index, items.count - 1)].id
         }
+        updateStorageUsed()
     }
 
     private func removeAll() {
@@ -305,6 +335,7 @@ final class AppModel: ObservableObject {
         pendingSaves.removeAll()
         items.removeAll()
         selection = nil
+        updateStorageUsed()
     }
 
     // MARK: the selected photo
@@ -392,37 +423,6 @@ final class AppModel: ObservableObject {
             s.marginT = item.settings.marginT; s.marginB = item.settings.marginB
             item.settings = s
         }
-    }
-
-    // MARK: renaming the original file
-
-    /// Rename the original photo on disk to match the name typed in the app. An "[ORIGINAL] " prefix is kept.
-    /// Never overwrites another file.
-    @discardableResult
-    func renameOriginal(_ item: PhotoItem) -> Bool {
-        let old = item.url
-        let oldBase = old.deletingPathExtension().lastPathComponent
-        let prefix = "[ORIGINAL] "
-        let newBase = (oldBase.hasPrefix(prefix) ? prefix : "") + Engine.safeName(item.name, fallback: old)
-        if newBase == oldBase { return true }
-        let ext = old.pathExtension
-        let fileName = ext.isEmpty ? newBase : newBase + "." + ext
-        let target = old.deletingLastPathComponent().appendingPathComponent(fileName)
-        let sameFile = target.path.lowercased() == old.path.lowercased()      // a change of capitals only
-        if !sameFile && FileManager.default.fileExists(atPath: target.path) {
-            message = "The original wasn't renamed: “" + fileName + "” already exists."
-            return false
-        }
-        do {
-            try FileManager.default.moveItem(at: old, to: target)
-        } catch {
-            message = "The original couldn't be renamed: " + error.localizedDescription
-            return false
-        }
-        item.url = target.standardizedFileURL
-        message = "Original renamed to “" + fileName + "”."
-        if item.id == selection && isLoading { loadSession() }      // a load in flight was reading the old path
-        return true
     }
 
     // MARK: rotation
@@ -574,12 +574,18 @@ final class AppModel: ObservableObject {
 
     // MARK: export
 
-    func export(all: Bool, instagram: Bool, png: Bool, folder: URL?, renameOriginals: Bool) {
+    /// Where pictures are saved unless the user chose another folder: Pictures › Clean Page.
+    static var defaultSaveFolder: URL {
+        let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
+        return pictures.appendingPathComponent("Clean Page", isDirectory: true)
+    }
+
+    /// Saves the chosen pictures into `folder`. `original` also saves a copy of the photo as it was taken, named
+    /// "[ORIGINAL] name" when `originalPrefix` is on, otherwise "name original".
+    func export(all: Bool, instagram: Bool, png: Bool, folder: URL, original: Bool, originalPrefix: Bool) {
         let targets: [PhotoItem] = all ? items : (selectedItem.map { [$0] } ?? [])
         guard !targets.isEmpty, !exporting else { return }
-        if renameOriginals {
-            for item in targets { renameOriginal(item) }
-        }
         exporting = true
         message = "Saving…"
         let wantPrint = printEnabled
@@ -593,7 +599,7 @@ final class AppModel: ObservableObject {
             var usedNames = Set<String>()
             for job in jobs {
                 // two photos given the same name must not overwrite each other
-                let dirKey = (folder ?? job.url.deletingLastPathComponent()).path
+                let dirKey = folder.path
                 let wanted = Engine.safeName(job.name, fallback: job.url)
                 var name = wanted
                 var suffix = 2
@@ -607,7 +613,7 @@ final class AppModel: ObservableObject {
                     var ok = false
                     if let s = s, let files = Engine.export(s, settings: job.settings, source: job.url, name: saveName, folder: folder, instagram: instagram, png: png,
                                                            print: wantPrint && job.settings.printSpec.isValid ? job.settings.printSpec : nil,
-                                                           printPDF: wantPDF) {
+                                                           printPDF: wantPDF, original: original ? (originalPrefix ? .prefixed : .suffixed) : nil) {
                         ok = true
                         lastFolder = files.first?.deletingLastPathComponent()
                     }

@@ -55,7 +55,7 @@ struct WelcomeView: View {
             Step(number: 2, title: "Check each one",
                  text: "The page is straightened, whitened and framed for you. Fine-tune anything on the right.")
             Step(number: 3, title: "Save",
-                 text: "Clean copies go into a “Cleaned” folder. Your originals are never changed.")
+                 text: "Clean copies go into Pictures › Clean Page. Your own photo files are never changed.")
         }
     }
 

@@ -4,8 +4,8 @@ import CoreGraphics
 // Saved projects: each photo the user is working on is kept with its corners, framing and settings, so it can be
 // reopened exactly as it was left. Shared by the Mac and iPhone/iPad apps.
 //
-// On disk: <Application Support>/Clean Page/Projects/<id>/project.json
-// (plus original.<ext> on iPhone/iPad, where the photo is copied into the project).
+// On disk: <Application Support>/Clean Page/Projects/<id>/project.json, plus original.<ext>: Clean Page's own copy
+// of the photo, so deleting or moving the photo elsewhere never affects the page (user, Dec 17).
 
 /// One saved piece.
 struct ProjectRecord: Codable, Identifiable {
@@ -16,8 +16,9 @@ struct ProjectRecord: Codable, Identifiable {
     var rotation: Int                // quarter turns clockwise
     var quad: [CGPoint]?             // page corners placed by hand; nil = find the page automatically
     var settings: PhotoSettings
-    // Where the original photo is. On the Mac: the user's own file, as a path plus a bookmark that follows the
-    // file if it is moved or renamed. On iPhone/iPad: a copy inside the project folder (originalFileName).
+    // The photo: Clean Page's own copy inside the project folder (originalFileName). On the Mac, sourcePath is
+    // where it was imported from, only to notice the same photo being added twice. Projects from before Dec 17
+    // pointed at the user's own file (sourcePath + sourceBookmark) and have no copy; the Mac drops those.
     var sourcePath: String?
     var sourceBookmark: Data?
     var originalFileName: String?
@@ -144,11 +145,39 @@ final class ProjectStore {
         }
     }
 
-    /// Forgets a project. Only the project's own folder is removed; the user's photo files are never touched
-    /// (on iPhone/iPad the copy inside the project goes with it, the photo in the library stays).
+    /// Forgets a project: its folder, with Clean Page's copy of the photo, is removed. The user's own photo files
+    /// (on the computer or in the Photos library) are never touched.
     func delete(_ id: UUID) {
         let dir = folder(for: id)
         io.async { try? FileManager.default.removeItem(at: dir) }
+    }
+
+    /// Copies a photo file into the project's folder. Returns the file name used. The source file is not changed.
+    func copyOriginal(from source: URL, for id: UUID) -> String? {
+        let dir = folder(for: id)
+        let ext = source.pathExtension.isEmpty ? "jpg" : source.pathExtension.lowercased()
+        let name = "original." + ext
+        let target = dir.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.copyItem(at: source, to: target)
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    /// How much room all projects take on disk (their photo copies, mostly). Call off the main thread.
+    func usedBytes() -> Int64 {
+        let fm = FileManager.default
+        guard let e = fm.enumerator(at: root, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .fileSizeKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in e {
+            let v = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey])
+            total += Int64(v?.totalFileAllocatedSize ?? v?.fileSize ?? 0)
+        }
+        return total
     }
 
     /// Copies a photo into the project's folder (iPhone/iPad). Returns the file name used.

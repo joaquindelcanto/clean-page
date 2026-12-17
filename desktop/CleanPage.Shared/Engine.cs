@@ -186,8 +186,9 @@ public static unsafe class Engine
     }
 
     /// Saves the cleaned JPEG and any extras under `name`. Returns the files written, or null on failure.
+    /// `original` also saves the photo exactly as taken: true names it "[ORIGINAL] name", false "name original".
     public static List<string>? Export(IImageCodec codec, PageSession s, PhotoSettings settings, string source, string name, string? folder,
-                                       bool instagram, bool png, PrintSpec? print, bool printPDF)
+                                       bool instagram, bool png, PrintSpec? print, bool printPDF, bool? original = null)
     {
         string dir = folder ?? Path.Combine(Path.GetDirectoryName(source) ?? ".", "Cleaned");
         try { Directory.CreateDirectory(dir); } catch { return null; }
@@ -224,6 +225,13 @@ public static unsafe class Engine
                 string pdf = Path.Combine(dir, printName + ".pdf");
                 if (Write(pdf, Pdf.SinglePage(jpeg, info.Width, info.Height, baseName))) written.Add(pdf);
             }
+        }
+        if (original is bool prefixed)
+        {
+            // the photo exactly as it was taken, copied byte for byte
+            string ext = Path.GetExtension(source);
+            string p = Path.Combine(dir, (prefixed ? "[ORIGINAL] " + baseName : baseName + " original") + (ext.Length > 1 ? ext : ".jpg"));
+            try { File.Copy(source, p, overwrite: true); written.Add(p); } catch { }
         }
         return written;
     }

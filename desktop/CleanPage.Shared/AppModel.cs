@@ -9,39 +9,49 @@ public sealed class PhotoItem
 
     public Guid Id { get; }
     public DateTime Created { get; }
-    string path, name;
+    public string Path { get; }                // Clean Page's own copy of the photo, inside the project folder
+    public string OriginalFileName { get; }
+    public string? SourcePath { get; }         // where it was imported from (only to notice the same photo added twice)
+    string name;
     int rotation;
     float[]? quad;
     PhotoSettings settings = new();
 
-    public string Path { get => path; set { path = value; Changed(); } }
     public string Name { get => name; set { if (name != value) { name = value; Changed(); } } }
     public int Rotation { get => rotation; set { rotation = value; Changed(); } }          // quarter turns clockwise
     public float[]? Quad { get => quad; set { quad = value; Changed(); } }                // null = find the page automatically
     public PhotoSettings Settings { get => settings; set { if (!settings.Equals(value)) { settings = value; Changed(); } } }
     public State Status { get; set; } = State.New;
-    public bool Missing { get; set; }                         // the original photo could not be found
+    public bool Missing { get; set; }                         // Clean Page's copy of the photo could not be found
     public PixelBuffer? Thumbnail { get; set; }
     internal Action<PhotoItem>? OnChange;
 
-    public PhotoItem(string path, DateTime created)
+    /// A newly imported photo, already copied into its project folder as `originalFileName`.
+    public PhotoItem(Guid id, string source, string originalFileName, string folder, DateTime created)
     {
-        Id = Guid.NewGuid();
+        Id = id;
         Created = created;
-        this.path = path;
-        name = Names.BaseName(path);
+        OriginalFileName = originalFileName;
+        Path = System.IO.Path.Combine(folder, originalFileName);
+        SourcePath = source;
+        name = Names.BaseName(source);
     }
 
-    public PhotoItem(ProjectRecord r)
+    /// Reopens a saved project.
+    public PhotoItem(ProjectRecord r, string folder)
     {
-        Id = r.Id; Created = r.Created; path = r.SourcePath ?? ""; name = r.Name;
+        Id = r.Id; Created = r.Created; name = r.Name;
+        OriginalFileName = r.OriginalFileName ?? "";
+        Path = System.IO.Path.Combine(folder, OriginalFileName);
+        SourcePath = r.SourcePath;
         rotation = r.Rotation; quad = r.Quad; settings = r.Settings;
-        Missing = string.IsNullOrEmpty(path) || !File.Exists(path);
+        Missing = !File.Exists(Path);
     }
 
     public ProjectRecord Record => new()
     {
-        Id = Id, Created = Created, Name = Name, Rotation = Rotation, Quad = Quad, Settings = Settings, SourcePath = Path,
+        Id = Id, Created = Created, Name = Name, Rotation = Rotation, Quad = Quad, Settings = Settings,
+        SourcePath = SourcePath, OriginalFileName = OriginalFileName,
     };
 
     void Changed() => OnChange?.Invoke(this);
@@ -65,6 +75,7 @@ public enum Change
     Removal = 1024,     // a request to remove is waiting for confirmation
     Preferences = 2048,
     Update = 4096,      // a newer version was found
+    Storage = 8192,     // photos being copied in, or the room they take, changed
 }
 
 public enum RemovalKind { One, All }
@@ -93,7 +104,8 @@ public sealed class AppModel
     public bool[] AutoMargins { get; private set; } = { true, true, true, true };   // left, right, top, bottom: the app's own choice
     public RemovalRequest? PendingRemoval { get; private set; }
     public Preferences Prefs { get; }
-    public string? CustomFolder { get; set; }
+    public long StorageUsed { get; private set; }     // room Clean Page's copies of the photos take
+    public int Importing { get; private set; }        // photos still being copied in
 
     readonly BlockingCollection<Action> work = new();
     readonly BlockingCollection<Action> thumbs = new();
@@ -178,13 +190,31 @@ public sealed class AppModel
     {
         foreach (var r in store.LoadAll())
         {
-            var item = new PhotoItem(r);
+            // projects from before Clean Page kept its own copies only pointed at the photo: dropped (user, Dec 17)
+            if (r.OriginalFileName == null) { store.Delete(r.Id); continue; }
+            var item = new PhotoItem(r, store.Folder(r.Id));
             Watch(item);
             Items.Add(item);
             LoadThumbnail(item);
         }
         if (Items.Count > 0) Selection = Items[0].Id;
+        UpdateStorageUsed();
     }
+
+    /// Works out how much room the photo copies take, in the background.
+    public void UpdateStorageUsed()
+    {
+        thumbs.Add(() =>
+        {
+            long bytes = store.UsedBytes();
+            post(() => { StorageUsed = bytes; Notify(Change.Storage); });
+        });
+    }
+
+    /// For example "Clean Page keeps its own copy of each photo: 84 MB in all."
+    public string StorageNote => "Clean Page keeps its own copy of each photo: " + Names.FileSize(StorageUsed) + " in all.";
+
+    public string ImportingNote => Importing == 0 ? "" : Importing == 1 ? "Copying 1 photo into Clean Page…" : $"Copying {Importing} photos into Clean Page…";
 
     /// Save a photo's project shortly after it changes (several quick changes are saved once).
     void Watch(PhotoItem item)
@@ -234,24 +264,46 @@ public sealed class AppModel
             }
             catch { }
         }
-        var existing = new HashSet<string>(Items.Select(i => System.IO.Path.GetFullPath(i.Path)), PathComparer);
+        var existing = new HashSet<string>(Items.Where(i => i.SourcePath != null).Select(i => System.IO.Path.GetFullPath(i.SourcePath!)), PathComparer);
         var seen = new HashSet<string>(PathComparer);
         var fresh = files.Select(System.IO.Path.GetFullPath)
             .Where(f => IsImage(f) && !existing.Contains(f) && seen.Add(f))
             .OrderBy(f => System.IO.Path.GetFileName(f), NaturalComparer.Instance)
             .ToList();
         if (fresh.Count == 0) return;
+        // Clean Page keeps its own copy of each photo, so the user's file can be moved or deleted later.
+        // Copying happens in the background, one photo at a time, and each appears in the list as it's done.
         var now = DateTime.UtcNow;
-        var newItems = fresh.Select((f, i) => new PhotoItem(f, now.AddMilliseconds(i))).ToList();
-        Items.AddRange(newItems);
-        foreach (var item in newItems)
+        Importing += fresh.Count;
+        Notify(Change.Storage);
+        for (int i = 0; i < fresh.Count; i++)
         {
-            Watch(item);
-            store.Save(item.Record);
-            LoadThumbnail(item);
+            string source = fresh[i];
+            var id = Guid.NewGuid();
+            var created = now.AddMilliseconds(i);
+            thumbs.Add(() =>
+            {
+                string? file = store.CopyOriginal(source, id);
+                post(() =>
+                {
+                    Importing--;
+                    if (file == null)
+                    {
+                        Message = "“" + System.IO.Path.GetFileName(source) + "” couldn't be copied into Clean Page.";
+                        Notify(Change.Message | Change.Storage);
+                        return;
+                    }
+                    var item = new PhotoItem(id, source, file, store.Folder(id), created);
+                    Items.Add(item);
+                    Watch(item);
+                    store.Save(item.Record);
+                    LoadThumbnail(item);
+                    Notify(Change.Items | Change.Storage);
+                    if (selection == null) Selection = item.Id;
+                    if (Importing == 0) UpdateStorageUsed();
+                });
+            });
         }
-        Notify(Change.Items);
-        if (selection == null) Selection = newItems[0].Id;
     }
 
     static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -279,10 +331,10 @@ public sealed class AppModel
     };
 
     public string RemovalMessage => PendingRemoval is { Kind: RemovalKind.All }
-        ? "Their corners and settings will be forgotten. The photo files themselves are not deleted, and nothing you have already saved is affected."
-        : "Its corners and settings will be forgotten. The photo file itself is not deleted, and nothing you have already saved is affected.";
+        ? "Clean Page's copies of the photos, with their corners and settings, will be deleted. Your own photo files and anything you've already saved are not affected."
+        : "Clean Page's copy of the photo, with its corners and settings, will be deleted. Your own photo file and anything you've already saved are not affected.";
 
-    /// Take a photo off the list and forget its saved project. The photo file itself is not touched.
+    /// Take a photo off the list and delete its project, with Clean Page's copy. The user's own file is not touched.
     void Remove(Guid id)
     {
         int index = Items.FindIndex(i => i.Id == id);
@@ -293,6 +345,7 @@ public sealed class AppModel
         store.Delete(id);
         Notify(Change.Items);
         if (selection == id) Selection = Items.Count == 0 ? null : Items[Math.Min(index, Items.Count - 1)].Id;
+        UpdateStorageUsed();
     }
 
     void RemoveAll()
@@ -306,6 +359,7 @@ public sealed class AppModel
         Items.Clear();
         Notify(Change.Items);
         Selection = null;
+        UpdateStorageUsed();
     }
 
     // MARK: the selected photo
@@ -423,40 +477,6 @@ public sealed class AppModel
         if (SelectedItem is not { } item) return;
         item.Name = name;
         Notify(Change.Rows);
-    }
-
-    // MARK: renaming the original file
-
-    /// Rename the original photo on disk to match the name typed in the app. An "[ORIGINAL] " prefix is kept.
-    /// Never overwrites another file.
-    public bool RenameOriginal(PhotoItem item)
-    {
-        string old = item.Path;
-        string oldBase = System.IO.Path.GetFileNameWithoutExtension(old);
-        const string prefix = "[ORIGINAL] ";
-        string newBase = (oldBase.StartsWith(prefix, StringComparison.Ordinal) ? prefix : "") + Names.SafeName(item.Name, old);
-        if (newBase == oldBase) return true;
-        string fileName = newBase + System.IO.Path.GetExtension(old);
-        string target = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(old) ?? ".", fileName);
-        bool sameFile = string.Equals(target, old, StringComparison.OrdinalIgnoreCase);      // a change of capitals only
-        if (!sameFile && File.Exists(target))
-        {
-            Message = "The original wasn't renamed: “" + fileName + "” already exists.";
-            Notify(Change.Message);
-            return false;
-        }
-        try { File.Move(old, target); }
-        catch (Exception e)
-        {
-            Message = "The original couldn't be renamed: " + e.Message;
-            Notify(Change.Message);
-            return false;
-        }
-        item.Path = target;
-        Message = "Original renamed to “" + fileName + "”.";
-        Notify(Change.Message | Change.Rows);
-        if (item.Id == selection && IsLoading) LoadSession();      // a load in flight was reading the old path
-        return true;
     }
 
     // MARK: rotation
@@ -617,12 +637,12 @@ public sealed class AppModel
     {
         var targets = all ? Items.ToList() : (SelectedItem is { } sel ? new List<PhotoItem> { sel } : new());
         if (targets.Count == 0 || Exporting) return;
-        if (Prefs.RenameOriginals) foreach (var item in targets) RenameOriginal(item);
         Exporting = true;
         Message = "Saving…";
         Notify(Change.Exporting | Change.Message);
         bool wantPrint = Prefs.PrintEnabled, wantPDF = Prefs.PrintPDF, instagram = Prefs.AlsoInstagram, png = Prefs.AlsoPNG;
-        string? folder = CustomFolder;
+        bool? original = Prefs.AlsoOriginal ? Prefs.OriginalPrefix : null;
+        string folder = SaveFolder;
         var current = Session;
         var currentID = sessionItem;
         var jobs = targets.Select(i => (Item: i, i.Path, i.Quad, i.Settings, i.Rotation, i.Name)).ToList();
@@ -634,7 +654,7 @@ public sealed class AppModel
             foreach (var job in jobs)
             {
                 // two photos given the same name must not overwrite each other
-                string dirKey = folder ?? System.IO.Path.GetDirectoryName(job.Path) ?? "";
+                string dirKey = folder;
                 string wanted = Names.SafeName(job.Name, job.Path), name = wanted;
                 for (int suffix = 2; !usedNames.Add(dirKey + "/" + name); suffix++) name = wanted + " " + suffix;
                 bool ok = false;
@@ -644,7 +664,7 @@ public sealed class AppModel
                 {
                     s ??= PageSession.Open(Codec, job.Path, job.Quad, job.Rotation);
                     if (s != null && Engine.Export(Codec, s, job.Settings, job.Path, name, folder, instagram, png,
-                                                   wantPrint && job.Settings.PrintSpec.IsValid ? job.Settings.PrintSpec : null, wantPDF) is { } files)
+                                                   wantPrint && job.Settings.PrintSpec.IsValid ? job.Settings.PrintSpec : null, wantPDF, original) is { } files)
                     {
                         ok = true;
                         lastFolder = System.IO.Path.GetDirectoryName(files[0]);
@@ -675,9 +695,31 @@ public sealed class AppModel
 
     public string SaveAllTitle => Items.Count == 1 ? "Save Photo" : $"Save All {Items.Count} Photos";
 
-    public string DestinationNote => CustomFolder is { } f
-        ? "Saved in “" + System.IO.Path.GetFileName(f.TrimEnd(System.IO.Path.DirectorySeparatorChar)) + "”."
-        : "Saved in a “Cleaned” folder next to each original.";
+    /// Where pictures are saved unless the user chose another folder: Pictures/Clean Page.
+    public static string DefaultSaveFolder
+    {
+        get
+        {
+            string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            if (string.IsNullOrEmpty(pictures))
+                pictures = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Pictures");
+            return System.IO.Path.Combine(pictures, "Clean Page");
+        }
+    }
+
+    /// The folder pictures are saved in: the one chosen last, or Pictures/Clean Page.
+    public string SaveFolder => string.IsNullOrEmpty(Prefs.SaveFolder) ? DefaultSaveFolder : Prefs.SaveFolder;
+
+    /// Remembers the folder the user chose (null goes back to Pictures/Clean Page).
+    public void SetSaveFolder(string? folder)
+    {
+        Prefs.SaveFolder = string.IsNullOrEmpty(folder) ? null : folder;
+        SavePrefs();
+    }
+
+    public string DestinationNote => string.IsNullOrEmpty(Prefs.SaveFolder)
+        ? "Saved in Pictures › Clean Page."
+        : "Saved in “" + System.IO.Path.GetFileName(Prefs.SaveFolder.TrimEnd(System.IO.Path.DirectorySeparatorChar)) + "”.";
 
     // MARK: updates
 

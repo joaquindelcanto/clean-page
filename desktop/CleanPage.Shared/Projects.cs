@@ -6,7 +6,8 @@ namespace CleanPage;
 
 // Saved projects: each photo the user is working on is kept with its corners, framing and settings, so it can be
 // reopened exactly as it was left. Same file format as the Mac (Shared/Projects.swift):
-//   <data folder>/Clean Page/Projects/<id>/project.json
+//   <data folder>/Clean Page/Projects/<id>/project.json, plus original.<ext>: Clean Page's own copy of the photo,
+//   so moving or deleting the user's file never affects the page (user, Dec 17).
 // The data folder is %LOCALAPPDATA% on Windows and ~/.local/share on Linux.
 
 /// One saved piece.
@@ -19,7 +20,9 @@ public sealed class ProjectRecord
     public int Rotation;                        // quarter turns clockwise
     public float[]? Quad;                       // page corners placed by hand (TL,TR,BR,BL x,y); null = find automatically
     public PhotoSettings Settings = new();
-    public string? SourcePath;                  // the user's own photo file
+    public string? SourcePath;                  // where the photo was imported from (only to notice it being added twice)
+    public string? OriginalFileName;            // Clean Page's own copy inside the project folder; null in projects
+                                                // from before Dec 17, which pointed at the user's file and are dropped
 
     const string DateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
@@ -52,6 +55,7 @@ public sealed class ProjectRecord
             o["quad"] = arr;
         }
         if (SourcePath != null) o["sourcePath"] = SourcePath;
+        if (OriginalFileName != null) o["originalFileName"] = OriginalFileName;
         return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -95,6 +99,7 @@ public sealed class ProjectRecord
                 };
             }
             r.SourcePath = Str(o, "sourcePath");
+            r.OriginalFileName = Str(o, "originalFileName");
             return r;
         }
         catch { return null; }
@@ -173,11 +178,43 @@ public sealed class ProjectStore
         });
     }
 
-    /// Forgets a project. Only the project's own folder is removed; the user's photo files are never touched.
+    /// Forgets a project: its folder, with Clean Page's copy of the photo, is removed. The user's own photo files
+    /// are never touched.
     public void Delete(Guid id)
     {
         string dir = Folder(id);
         Enqueue(() => { if (Directory.Exists(dir)) Directory.Delete(dir, true); });
+    }
+
+    /// Copies a photo file into the project's folder (call off the UI thread). Returns the file name used, or null.
+    /// The source file is not changed.
+    public string? CopyOriginal(string source, Guid id)
+    {
+        try
+        {
+            string dir = Folder(id);
+            Directory.CreateDirectory(dir);
+            string ext = Path.GetExtension(source).ToLowerInvariant();
+            string name = "original" + (ext.Length > 1 ? ext : ".jpg");
+            string target = Path.Combine(dir, name), tmp = target + ".part";
+            File.Copy(source, tmp, overwrite: true);
+            File.Move(tmp, target, overwrite: true);
+            return name;
+        }
+        catch { return null; }
+    }
+
+    /// How much room all projects take on disk (their photo copies, mostly). Call off the UI thread.
+    public long UsedBytes()
+    {
+        long total = 0;
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
+                try { total += new FileInfo(f).Length; } catch { }
+        }
+        catch { }
+        return total;
     }
 }
 
@@ -186,7 +223,9 @@ public sealed class Preferences
 {
     public bool AlsoInstagram = true;
     public bool AlsoPNG;
-    public bool RenameOriginals;
+    public bool AlsoOriginal;
+    public bool OriginalPrefix = true;      // the saved original is named "[ORIGINAL] name", otherwise "name original"
+    public string? SaveFolder;              // null = Pictures/Clean Page; the last folder chosen is kept
     public bool PrintEnabled;
     public bool PrintPDF;
     public string? SkippedVersion;          // "don't remind me" for this update
@@ -202,7 +241,9 @@ public sealed class Preferences
             {
                 p.AlsoInstagram = o["alsoInstagram"]?.GetValue<bool>() ?? p.AlsoInstagram;
                 p.AlsoPNG = o["alsoPNG"]?.GetValue<bool>() ?? p.AlsoPNG;
-                p.RenameOriginals = o["renameOriginals"]?.GetValue<bool>() ?? p.RenameOriginals;
+                p.AlsoOriginal = o["alsoOriginal"]?.GetValue<bool>() ?? p.AlsoOriginal;
+                p.OriginalPrefix = o["originalPrefix"]?.GetValue<bool>() ?? p.OriginalPrefix;
+                p.SaveFolder = o["saveFolder"]?.GetValue<string>();
                 p.PrintEnabled = o["printEnabled"]?.GetValue<bool>() ?? p.PrintEnabled;
                 p.PrintPDF = o["printPDF"]?.GetValue<bool>() ?? p.PrintPDF;
                 p.SkippedVersion = o["skippedVersion"]?.GetValue<string>();
@@ -216,9 +257,10 @@ public sealed class Preferences
     {
         var o = new JsonObject
         {
-            ["alsoInstagram"] = AlsoInstagram, ["alsoPNG"] = AlsoPNG, ["renameOriginals"] = RenameOriginals,
+            ["alsoInstagram"] = AlsoInstagram, ["alsoPNG"] = AlsoPNG, ["alsoOriginal"] = AlsoOriginal, ["originalPrefix"] = OriginalPrefix,
             ["printEnabled"] = PrintEnabled, ["printPDF"] = PrintPDF,
         };
+        if (SaveFolder != null) o["saveFolder"] = SaveFolder;
         if (SkippedVersion != null) o["skippedVersion"] = SkippedVersion;
         try
         {

@@ -334,8 +334,9 @@ struct Inspector: View {
     @EnvironmentObject var model: AppModel
     @AppStorage("alsoInstagram") private var alsoInstagram = true
     @AppStorage("alsoPNG") private var alsoPNG = false
-    @AppStorage("renameOriginals") private var renameOriginals = false
-    @State private var customFolder: URL?
+    @AppStorage("alsoOriginal") private var alsoOriginal = false
+    @AppStorage("originalPrefix") private var originalPrefix = true
+    @AppStorage("saveFolder") private var saveFolderPath = ""      // empty = Pictures › Clean Page; the last folder chosen is kept
 
     var body: some View {
         ScrollView {
@@ -366,6 +367,13 @@ struct Inspector: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Toggle("Original photo", isOn: $alsoOriginal)
+                .help("A copy of the photo exactly as it was taken")
+            if alsoOriginal {
+                Toggle("Start its name with [ORIGINAL]", isOn: $originalPrefix)
+                    .padding(.leading, 20)
+                    .help(originalPrefix ? "Saved as “[ORIGINAL] name”" : "Saved as “name original”")
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: destinationNote)
                     .font(.caption)
@@ -373,14 +381,14 @@ struct Inspector: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("Choose Folder…") { chooseFolder() }
-                    if customFolder != nil {
-                        Button("Use Default") { customFolder = nil }
+                    if !saveFolderPath.isEmpty {
+                        Button("Use Default") { saveFolderPath = "" }
                     }
                 }
                 .controlSize(.small)
             }
             Button {
-                model.export(all: true, instagram: alsoInstagram, png: alsoPNG, folder: customFolder, renameOriginals: renameOriginals)
+                model.export(all: true, instagram: alsoInstagram, png: alsoPNG, folder: saveFolder, original: alsoOriginal, originalPrefix: originalPrefix)
             } label: {
                 Text(verbatim: saveAllTitle)
                     .frame(maxWidth: .infinity)
@@ -390,7 +398,7 @@ struct Inspector: View {
             .disabled(model.exporting || model.items.isEmpty)
             if model.items.count > 1 {
                 Button {
-                    model.export(all: false, instagram: alsoInstagram, png: alsoPNG, folder: customFolder, renameOriginals: renameOriginals)
+                    model.export(all: false, instagram: alsoInstagram, png: alsoPNG, folder: saveFolder, original: alsoOriginal, originalPrefix: originalPrefix)
                 } label: {
                     Text("Save This Photo Only").frame(maxWidth: .infinity)
                 }
@@ -406,7 +414,27 @@ struct Inspector: View {
                 Button("Show in Finder") { model.showLastExport() }
                     .controlSize(.small)
             }
+            if model.importing > 0 {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(model.importing == 1 ? "Copying 1 photo into Clean Page…" : "Copying \(model.importing) photos into Clean Page…")
+                        .font(.caption)
+                }
+            }
+            Text(verbatim: storageNote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
         }
+    }
+
+    private var saveFolder: URL {
+        saveFolderPath.isEmpty ? AppModel.defaultSaveFolder : URL(fileURLWithPath: saveFolderPath, isDirectory: true)
+    }
+
+    private var storageNote: String {
+        "Clean Page keeps its own copy of each photo: " + ByteCountFormatter.string(fromByteCount: model.storageUsed, countStyle: .file) + " in all."
     }
 
     private var saveAllTitle: String {
@@ -414,8 +442,8 @@ struct Inspector: View {
     }
 
     private var destinationNote: String {
-        if let folder = customFolder { return "Saved in “" + folder.lastPathComponent + "”." }
-        return "Saved in a “Cleaned” folder next to each original."
+        if saveFolderPath.isEmpty { return "Saved in Pictures › Clean Page." }
+        return "Saved in “" + saveFolder.lastPathComponent + "”."
     }
 
     private func chooseFolder() {
@@ -425,7 +453,8 @@ struct Inspector: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        if panel.runModal() == .OK { customFolder = panel.url }
+        panel.directoryURL = saveFolder
+        if panel.runModal() == .OK, let url = panel.url { saveFolderPath = url.path }
     }
 }
 
@@ -471,7 +500,6 @@ struct PrintSizeControls: View {
 struct AdjustmentsPanel: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var item: PhotoItem
-    @AppStorage("renameOriginals") private var renameOriginals = false
 
     /// A checkbox for one side's margin: shows the app's own choice until the user changes it.
     private func marginBinding(_ side: WritableKeyPath<PhotoSettings, Bool?>, auto index: Int) -> Binding<Bool> {
@@ -488,16 +516,7 @@ struct AdjustmentsPanel: View {
             Text("Name").font(.headline)
             TextField("Name", text: $item.name)
                 .textFieldStyle(.roundedBorder)
-                .onSubmit {
-                    if renameOriginals { model.renameOriginal(item) }
-                }
-            Toggle("Also rename the original file", isOn: $renameOriginals)
-                .onChange(of: renameOriginals) { on in
-                    if on { model.renameOriginal(item) }
-                }
-            Text(verbatim: renameOriginals
-                 ? "The name is used for the saved files. The original photo is renamed to match when you press Return or save."
-                 : "The name is used for the saved files. The original photo keeps its name.")
+            Text("The name is used for the saved files.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

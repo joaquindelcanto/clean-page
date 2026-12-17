@@ -379,7 +379,7 @@ public sealed class MainWindow : Window
     public void ChooseFolder()
     {
         var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Choose where to save" };
-        if (dlg.ShowDialog(this) == true) { Model.CustomFolder = dlg.FolderName; inspector.Update(Change.Preferences); }
+        if (dlg.ShowDialog(this) == true) Model.SetSaveFolder(dlg.FolderName);
     }
 
     void ConfirmRemoval()
