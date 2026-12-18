@@ -107,13 +107,20 @@ extension AppModel {
     }
 
     /// How much the rest of the page has faded (0 … 1).
-    var pullFade: CGFloat { min(1, max(0, pull.height) / 260) }
+    var pullFade: CGFloat {
+        let down: CGFloat = max(0, pull.height)
+        return min(1, down / 260)
+    }
 
     /// Where the pulled picture is: following the finger, and smaller the further down it goes.
     var pulledRect: CGRect {
-        let s = 1 - min(0.45, max(0, pull.height) / 800)
-        let w = pullBase.width * s, h = pullBase.height * s
-        return CGRect(x: pullBase.midX + pull.width - w / 2, y: pullBase.midY + pull.height - h / 2, width: w, height: h)
+        let down: CGFloat = max(0, pull.height)
+        let s: CGFloat = 1 - min(0.45, down / 800)
+        let w: CGFloat = pullBase.width * s
+        let h: CGFloat = pullBase.height * s
+        let x: CGFloat = pullBase.midX + pull.width - w / 2
+        let y: CGFloat = pullBase.midY + pull.height - h / 2
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 
     /// Where a picture of this shape sits on the page (the same place `ZoomableImage` puts it).
@@ -160,8 +167,8 @@ struct PulledPicture: View {
     var body: some View {
         GeometryReader { geo in
             if let image = model.pullImage, model.flight == nil {
-                let origin = geo.frame(in: .global).origin
-                let r = model.pulledRect
+                let origin: CGPoint = geo.frame(in: .global).origin
+                let r: CGRect = model.pulledRect
                 Color.white
                     .overlay { Image(uiImage: image).resizable().scaledToFit() }
                     .shadow(color: .black.opacity(0.18), radius: 6, y: 2)

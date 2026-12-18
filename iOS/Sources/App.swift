@@ -132,7 +132,7 @@ private struct PageLayer: View {
 
     var body: some View {
         NavigationStack { PhonePageView() }
-            .opacity(Double(animator.progress) * Double(1 - model.pullFade))
+            .opacity(Double(animator.progress) * (1 - Double(model.pullFade)))
             .scaleEffect(model.flight == nil ? 0.96 + 0.04 * animator.progress : 1)
     }
 }
