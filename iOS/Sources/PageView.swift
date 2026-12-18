@@ -27,6 +27,13 @@ private struct PhonePage: View {
     @State private var tool: EditTool?             // the open panel; none, so the picture gets the most room
     @State private var viewBeforePrint: ViewMode = .cleaned
     @State private var showDetails = false
+    @State private var pageWidth: CGFloat = 390
+    // room each side of the title for the bar's buttons (Edit or Done on one side), growing with the text size
+    @ScaledMetric(relativeTo: .body) private var buttonRoom: CGFloat = 84
+
+    /// The widest the title can be: it sits in the middle of the bar, so it gets the width less the buttons' room on
+    /// both sides. A long name ends in "…" instead of running under the buttons (user, Dec 18).
+    private var titleWidth: CGFloat { max(80, pageWidth - 2 * buttonRoom) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,6 +53,11 @@ private struct PhonePage: View {
             if !editing { closeTools() }
         }
         .background(Color(.systemGroupedBackground))
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { pageWidth = g.size.width }
+                .onChange(of: g.size.width) { _, w in pageWidth = w }
+        })
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if model.editing {
@@ -93,11 +105,12 @@ private struct PhonePage: View {
         let about = [item.details.media, item.details.dateMade]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ", ")
         return VStack(spacing: 0) {
-            Text(item.name).font(.headline).lineLimit(1)
+            Text(item.name).font(.headline).lineLimit(1).truncationMode(.tail)
             if !about.isEmpty {
-                Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
         }
+        .frame(maxWidth: titleWidth)
         .accessibilityElement(children: .combine)
     }
 
@@ -112,10 +125,12 @@ private struct PhonePage: View {
             Button(role: .destructive) { model.requestRemove([item.id]) } label: { Label("Remove Page…", systemImage: "trash") }
         } label: {
             HStack(spacing: 4) {
-                Text(item.name).font(.headline).lineLimit(1)
+                Text(item.name).font(.headline).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .fixedSize()
             }
             .foregroundStyle(.primary)
+            .frame(maxWidth: titleWidth)
         }
     }
 
