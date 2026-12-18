@@ -26,7 +26,8 @@ extension AppModel {
         pageShown = id
         editing = false
         pageAnimator.set(0)
-        pageDrag = 0
+        pull = .zero
+        pullImage = nil
         // the sharp saved copy if there is one, so the picture isn't blurry while it grows
         let image = UIImage(contentsOfFile: item.standInURL.path)?.preparingForDisplay() ?? item.thumbnail
         if let image, let grid = cellFrames[id], grid.width > 0 {
@@ -52,13 +53,9 @@ extension AppModel {
         // The page may have been swiped to from one whose square is off screen: scroll the grid to it first.
         revealInGrid = id
         let item = items.first { $0.id == id }
-        let image: UIImage? = (previewMode == .cleaned ? preview.map { UIImage(cgImage: $0) } : nil)
-            ?? standIn ?? stills[id] ?? item?.thumbnail
-        // where the picture is now (zoomed in or pulled down included)
-        let page: CGRect? = image.flatMap { image in
-            (preview != nil && pictureFrame.width > 0 ? Optional(pictureFrame) : pageRect(for: image.size))?
-                .offsetBy(dx: 0, dy: pageDrag)
-        }
+        let image: UIImage? = pullImage ?? currentPicture
+        // where the picture is now (zoomed in, or pulled down and smaller, included)
+        let page: CGRect? = pullImage != nil ? pulledRect : image.flatMap { currentPictureRect(for: $0) }
         // a moment later the grid has scrolled and its squares know where they are
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
             if let item, let image, let page, let grid = self.cellFrames[item.id], grid.width > 0 {
@@ -68,13 +65,55 @@ extension AppModel {
             self.pageAnimator.run(to: 0) {
                 self.pageShown = nil
                 self.flight = nil
-                self.pageDrag = 0
+                self.pull = .zero
+                self.pullImage = nil
                 self.editing = false
                 self.pageClosing = false
                 self.revealInGrid = nil
                 if self.selection == id { self.selection = nil }
             }
         }
+    }
+
+    /// The picture on screen as an image: the cleaned picture, or what stands in for it.
+    var currentPicture: UIImage? {
+        (previewMode == .cleaned ? preview.map { UIImage(cgImage: $0) } : nil)
+            ?? standIn ?? selection.flatMap { stills[$0] } ?? selectedItem?.thumbnail
+    }
+
+    /// Where the picture on screen is drawn, zoom included.
+    func currentPictureRect(for image: UIImage) -> CGRect? {
+        preview != nil && pictureFrame.width > 0 ? pictureFrame : pageRect(for: image.size)
+    }
+
+    // MARK: pulling the picture down to close the page, as in Photos (user, Dec 18)
+    // Only the picture follows the finger, getting smaller the further down it goes, while the rest of the page
+    // (its bars and background) fades to show the grid. Let go far enough down and the page closes from there.
+
+    func beginPull() {
+        guard pullImage == nil, flight == nil, !pageClosing, let image = currentPicture,
+              let rect = currentPictureRect(for: image) else { return }
+        pullBase = rect
+        pullImage = image
+    }
+
+    /// Back to where it was, then the page's own picture takes over again.
+    func cancelPull() {
+        guard pullImage != nil, !pageClosing else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { pull = .zero }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            if self.pull == .zero, !self.pageClosing { self.pullImage = nil }
+        }
+    }
+
+    /// How much the rest of the page has faded (0 … 1).
+    var pullFade: CGFloat { min(1, max(0, pull.height) / 260) }
+
+    /// Where the pulled picture is: following the finger, and smaller the further down it goes.
+    var pulledRect: CGRect {
+        let s = 1 - min(0.45, max(0, pull.height) / 800)
+        let w = pullBase.width * s, h = pullBase.height * s
+        return CGRect(x: pullBase.midX + pull.width - w / 2, y: pullBase.midY + pull.height - h / 2, width: w, height: h)
     }
 
     /// Where a picture of this shape sits on the page (the same place `ZoomableImage` puts it).
@@ -85,7 +124,7 @@ extension AppModel {
 
     /// Called by `ZoomableImage` as it lays out. Nothing on screen depends on these, so they aren't published.
     func notePicture(area: CGRect, shown: CGRect?) {
-        guard pageDrag == 0 else { return }       // while pulled down, keep where it was
+        guard pullImage == nil else { return }    // while pulled down, keep where it was
         previewFrame = area
         pictureFrame = shown ?? .zero
     }
@@ -111,6 +150,27 @@ struct FlyingPicture: View {
                 .position(x: r.midX - origin.x, y: r.midY - origin.y)
         }
         .ignoresSafeArea()
+    }
+}
+
+/// The picture while it's pulled down: a white card with the picture fitted inside, where `pulledRect` says.
+struct PulledPicture: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        GeometryReader { geo in
+            if let image = model.pullImage, model.flight == nil {
+                let origin = geo.frame(in: .global).origin
+                let r = model.pulledRect
+                Color.white
+                    .overlay { Image(uiImage: image).resizable().scaledToFit() }
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                    .frame(width: max(1, r.width), height: max(1, r.height))
+                    .position(x: r.midX - origin.x, y: r.midY - origin.y)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
 

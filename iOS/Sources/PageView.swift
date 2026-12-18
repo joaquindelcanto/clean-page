@@ -262,7 +262,7 @@ private struct PageStrip: View {
         self.editing = editing
         _position = State(initialValue: start)
     }
-    @State private var pull: Pull?                 // decided as each drag starts
+    @State private var dragKind: Pull?             // decided as each drag starts
     @GestureState private var dragging = false
     private enum Pull { case down, sideways }
 
@@ -283,7 +283,7 @@ private struct PageStrip: View {
         .scrollTargetBehavior(.paging)
         .scrollIndicators(.hidden)
         .scrollPosition(id: $position)
-        .scrollDisabled(editing || model.magnified)
+        .scrollDisabled(editing || model.magnified || model.pullImage != nil)
         .simultaneousGesture(pullDown, including: editing || model.magnified ? .subviews : .all)
         .onAppear {
             // straight to the page that was opened, before anything is drawn
@@ -297,33 +297,34 @@ private struct PageStrip: View {
         }
         .onChange(of: dragging) { _, now in
             // a drag that was taken over (by the swipe to the next page, say): put the page back
-            if !now, pull != nil {
-                pull = nil
-                if model.pageDrag > 0, !model.pageClosing { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.pageDrag = 0 } }
+            if !now, dragKind != nil {
+                dragKind = nil
+                model.cancelPull()
             }
         }
         }
     }
 
-    /// Pulling the page down takes it back to the grid, as in Photos. Sideways drags are left to turn the page.
+    /// Pulling the picture down takes the page back to the grid, as in Photos. Sideways drags are left to turn the page.
     private var pullDown: some Gesture {
         DragGesture(minimumDistance: 12)
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { v in
-                if pull == nil {
-                    pull = v.translation.height > 0 && v.translation.height > abs(v.translation.width) * 1.2 ? .down : .sideways
+                if dragKind == nil {
+                    dragKind = v.translation.height > 0 && v.translation.height > abs(v.translation.width) * 1.2 ? .down : .sideways
                 }
-                guard pull == .down, model.flight == nil, !model.pageClosing else { return }
-                model.pageDrag = max(0, v.translation.height)
+                guard dragKind == .down, model.flight == nil, !model.pageClosing else { return }
+                model.beginPull()
+                model.pull = v.translation
             }
             .onEnded { v in
-                let p = pull
-                pull = nil
+                let p = dragKind
+                dragKind = nil
                 guard p == .down, model.flight == nil, !model.pageClosing else { return }
                 if v.translation.height > 110 || v.predictedEndTranslation.height > 280 {
                     model.closePage()
                 } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { model.pageDrag = 0 }
+                    model.cancelPull()
                 }
             }
     }

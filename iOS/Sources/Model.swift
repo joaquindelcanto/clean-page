@@ -150,7 +150,9 @@ final class AppModel: ObservableObject {
     @Published var pageShown: UUID?                  // the page on screen, kept while it shrinks back into the grid
     let pageAnimator = PageAnimator()                // how far the page is open: 0 = in the grid, 1 = the whole screen
     @Published var flight: PageFlight?               // the picture travelling between its grid square and the page
-    @Published var pageDrag: CGFloat = 0             // how far the page has been pulled down, towards the grid
+    @Published var pull: CGSize = .zero              // how far the picture has been pulled, down towards the grid
+    @Published var pullImage: UIImage?               // the picture being pulled, drawn by `PulledPicture`; nil when not
+    var pullBase: CGRect = .zero                     // where the picture was when the pull started
     @Published var editing = false                   // the page's view switcher and tools are showing (Edit … Done)
     @Published var revealInGrid: UUID?               // the grid scrolls to this page, so a closing page has a square to shrink into
     @Published private(set) var stills: [UUID: UIImage] = [:]   // pages' last cleaned pictures, for swiping between pages
@@ -210,7 +212,9 @@ final class AppModel: ObservableObject {
                 after(5) { if self.items.count > 1 { self.showPage(self.items[1].id) } }
                 after(9) { withAnimation(.easeInOut(duration: 0.3 * 8)) { self.editing = true } }
                 after(14) { withAnimation(.easeInOut(duration: 0.3 * 8)) { self.editing = false } }
-                after(19) { self.closePage() }
+                // pull the picture down, as a finger would, and let go
+                after(19) { self.beginPull(); withAnimation(.linear(duration: 2)) { self.pull = CGSize(width: 24, height: 220) } }
+                after(22) { self.closePage() }
             }
             return
         }

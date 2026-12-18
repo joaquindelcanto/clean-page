@@ -277,7 +277,7 @@ struct PreviewArea: View {
                           checker: model.previewMode == .transparent,
                           resetKey: (model.selection?.uuidString ?? "") + model.viewMode.rawValue,
                           turns: model.pendingTurns)
-                .opacity(model.flight == nil ? 1 : 0)       // the travelling copy is shown instead meanwhile
+                .opacity(model.flight == nil && model.pullImage == nil ? 1 : 0)   // the travelling or pulled copy is shown instead
             if model.preview == nil {
                 if model.viewMode == .cleaned, let thumb = model.standIn ?? model.selectedItem?.thumbnail, model.isLoading || model.message.isEmpty {
                     // the last cleaned picture stands in until the full one is ready, so opening a page has no blank moment
@@ -286,7 +286,7 @@ struct PreviewArea: View {
                         .scaledToFit()
                         .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
                         .padding(6)
-                        .opacity(model.flight == nil ? 1 : 0)
+                        .opacity(model.flight == nil && model.pullImage == nil ? 1 : 0)
                 } else if model.isLoading || model.message.isEmpty {
                     ProgressView("Cleaning up…")
                 } else {

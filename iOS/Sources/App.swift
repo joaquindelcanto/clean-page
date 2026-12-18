@@ -98,6 +98,9 @@ struct PhoneRootView: View {
             if model.pageShown != nil {
                 PageLayer(animator: model.pageAnimator)
             }
+            if model.pullImage != nil {
+                PulledPicture()
+            }
             if let f = model.flight {
                 FlyingPicture(flight: f, animator: model.pageAnimator)
                     .allowsHitTesting(false)
@@ -129,9 +132,8 @@ private struct PageLayer: View {
 
     var body: some View {
         NavigationStack { PhonePageView() }
-            .opacity(Double(animator.progress) * (1 - min(0.45, Double(model.pageDrag) / 500)))
+            .opacity(Double(animator.progress) * Double(1 - model.pullFade))
             .scaleEffect(model.flight == nil ? 0.96 + 0.04 * animator.progress : 1)
-            .offset(y: model.pageDrag)
     }
 }
 
