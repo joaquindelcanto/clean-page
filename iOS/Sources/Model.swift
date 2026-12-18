@@ -213,7 +213,15 @@ final class AppModel: ObservableObject {
                 after(9) { withAnimation(.easeInOut(duration: 0.3 * 8)) { self.editing = true } }
                 after(14) { withAnimation(.easeInOut(duration: 0.3 * 8)) { self.editing = false } }
                 // pull the picture down, as a finger would, and let go
-                after(19) { self.beginPull(); withAnimation(.linear(duration: 2)) { self.pull = CGSize(width: 24, height: 220) } }
+                after(19) {
+                    self.beginPull()
+                    for i in 1...40 {       // in small steps, as a finger moves
+                        after(Double(i) * 0.06) {
+                            self.pull = CGSize(width: 0.6 * Double(i), height: 5.5 * Double(i))
+                            self.pageDebug = "pull \(Int(self.pull.height)) · picture \(Int(self.pulledRect.width))x\(Int(self.pulledRect.height)) at \(Int(self.pulledRect.minY)) · shown \(self.pullImage != nil)"
+                        }
+                    }
+                }
                 after(22) { self.closePage() }
             }
             return
