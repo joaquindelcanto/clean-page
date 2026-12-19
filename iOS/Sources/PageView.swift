@@ -27,6 +27,7 @@ private struct PhonePage: View {
     @State private var tool: EditTool?             // the open panel; none, so the picture gets the most room
     @State private var viewBeforePrint: ViewMode = .cleaned
     @State private var showDetails = false
+    @State private var showBooks = false
     @State private var pageWidth: CGFloat = 390
     // room each side of the title for the bar's buttons (Edit or Done on one side), growing with the text size
     @ScaledMetric(relativeTo: .body) private var buttonRoom: CGFloat = 84
@@ -71,7 +72,7 @@ private struct PhonePage: View {
                     Button { model.closePage() } label: {
                         Image(systemName: "chevron.left").fontWeight(.semibold)
                     }
-                    .accessibilityLabel("Pages")
+                    .accessibilityLabel("All Pages")
                 }
                 ToolbarItem(placement: .principal) { title }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -80,6 +81,9 @@ private struct PhonePage: View {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { model.showShare = true } label: { Image(systemName: "square.and.arrow.up") }
                         .accessibilityLabel("Save and share")
+                    Spacer()
+                    Button { showBooks = true } label: { Image(systemName: "book.closed") }
+                        .accessibilityLabel("Add to book")
                     Spacer()
                     Button { showDetails = true } label: { Image(systemName: "info.circle") }
                         .accessibilityLabel("Name and details")
@@ -97,6 +101,9 @@ private struct PhonePage: View {
         }
         .sheet(isPresented: $showDetails) {
             PageDetailsView(item: item).environmentObject(model)
+        }
+        .sheet(isPresented: $showBooks) {
+            AddToBookSheet(pageIDs: [item.id]).environmentObject(model)
         }
     }
 

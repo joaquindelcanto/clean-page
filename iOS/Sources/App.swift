@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 @main
 struct CleanPageApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate     // lets a book turn sideways (BookViews.swift)
     @StateObject private var model = AppModel()
 
     var body: some Scene {

@@ -52,8 +52,11 @@ targets:
         NSPhotoLibraryAddUsageDescription: Clean Page saves your cleaned pictures to Photos when you ask it to.
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        # Landscape only inside a book (a two-page spread); everywhere else stays upright (OrientationLock).
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

@@ -6,6 +6,7 @@ struct ProjectsView: View {
     @State private var selecting = false
     @State private var picked = Set<UUID>()
     @State private var detailsFor: PhotoItem?
+    @State private var addingToBook: [UUID]?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
 
@@ -13,14 +14,19 @@ struct ProjectsView: View {
         ScrollViewReader { scroller in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // "Pages" with the count on the same line, in place of the system's large title
+                // Books first, then every page (user, Dec 19)
+                if !selecting {
+                    BooksSection()
+                        .padding(.bottom, 10)
+                }
+                // "All Pages" with the count on the same line, in place of the system's large title
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("Pages").font(.largeTitle.bold())
+                    Text("All Pages").font(selecting ? .largeTitle.bold() : .title.bold())
                     Text(String(model.items.count)).font(.title2).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(model.items.count == 1 ? "Pages, 1 page" : "Pages, \(model.items.count) pages")
+                .accessibilityLabel(model.items.count == 1 ? "All Pages, 1 page" : "All Pages, \(model.items.count) pages")
                 .accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(model.items) { item in
@@ -35,6 +41,7 @@ struct ProjectsView: View {
                                     model.selection = item.id
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showShare = true }
                                 } label: { Label("Share…", systemImage: "square.and.arrow.up") }
+                                Button { addingToBook = [item.id] } label: { Label("Add to Book…", systemImage: "book.closed") }
                                 Button(role: .destructive) { model.requestRemove([item.id]) } label: {
                                     Label("Remove", systemImage: "trash")
                                 }
@@ -76,15 +83,25 @@ struct ProjectsView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if selecting {
-                Button(role: .destructive) {
-                    model.requestRemove(Array(picked))
-                } label: {
-                    Text(picked.isEmpty ? "Select pages to remove" : "Remove \(picked.count)")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                HStack(spacing: 10) {
+                    Button {
+                        addingToBook = model.items.map(\.id).filter { picked.contains($0) }
+                    } label: {
+                        Text(picked.isEmpty ? "Add to Book" : "Add \(picked.count) to Book")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button(role: .destructive) {
+                        model.requestRemove(Array(picked))
+                    } label: {
+                        Text(picked.isEmpty ? "Remove" : "Remove \(picked.count)")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
                 .disabled(picked.isEmpty)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -98,6 +115,12 @@ struct ProjectsView: View {
         }
         .sheet(item: $detailsFor) { item in
             PageDetailsView(item: item).environmentObject(model)
+        }
+        .sheet(isPresented: Binding(get: { addingToBook != nil }, set: { if !$0 { addingToBook = nil } })) {
+            AddToBookSheet(pageIDs: addingToBook ?? []).environmentObject(model)
+        }
+        .fullScreenCover(isPresented: Binding(get: { model.openBook != nil }, set: { if !$0 { model.openBook = nil } })) {
+            BookScreen().environmentObject(model)
         }
     }
 

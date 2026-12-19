@@ -150,6 +150,12 @@ final class AppModel: ObservableObject {
     @Published var pageShown: UUID?                  // the page on screen, kept while it shrinks back into the grid
     let pageAnimator = PageAnimator()                // how far the page is open: 0 = in the grid, 1 = the whole screen
     @Published var flight: PageFlight?               // the picture travelling between its grid square and the page
+    // Books (BookModel.swift, BookViews.swift)
+    @Published var books: [BookRecord] = [] { didSet { if books != oldValue { BookStore.shared.save(books) } } }
+    @Published var openBook: UUID?                   // the book on screen (iPhone)
+    var bookToSetUp: UUID?
+    var bookStartScreen: String?                     // screenshots only: which of the book's screens to show                           // a new book: its cover and title are asked for when it opens
+    let bookPictures = BookPictures()
     @Published var pull: CGSize = .zero              // how far the picture has been pulled, down towards the grid
     @Published var pullImage: UIImage?               // the picture being pulled, drawn by `PulledPicture`; nil when not
     var pullBase: CGRect = .zero                     // where the picture was when the pull started
@@ -191,6 +197,7 @@ final class AppModel: ObservableObject {
         sharePDF = flag("sharePDF", false)
         autoCapture = flag("autoCapture", true)
         loadSavedProjects()
+        books = BookStore.shared.load()
         openForScreenshots()
     }
 
@@ -223,6 +230,19 @@ final class AppModel: ObservableObject {
                     }
                 }
                 after(22) { self.closePage(velocity: CGSize(width: 10, height: 92)) }   // the finger still moving as it lets go
+            }
+            return
+        }
+        if let screen = d.string(forKey: "CPBooks") {
+            // `-CPBooks home|book|page|arrange|cover|show|spread`: two sample books made from the seeded pages
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                let ids = self.items.map(\.id)
+                var a = BookRecord(); a.title = "Spring Studies"; a.subtitle = "Drawings from the garden"; a.pages = ids
+                var b = BookRecord(); b.title = "Portfolio 2026"; b.cloth = .oxblood; b.pages = Array(ids.prefix(1)); b.layout = .bookPage
+                self.books = [a, b]
+                guard screen != "home" else { return }
+                self.bookStartScreen = screen
+                self.openBook = a.id
             }
             return
         }
@@ -350,6 +370,18 @@ final class AppModel: ObservableObject {
         let many = (removalRequest?.ids.count ?? 0) > 1
         return (many ? "Their photos, corners and settings" : "Its photo, corners and settings")
             + " will be deleted from Clean Page. Pictures you already saved to Photos or Files are not affected."
+            + inBooksNote
+    }
+
+    /// " It is also in 2 books, …": removing a page takes it out of every book it is in.
+    private var inBooksNote: String {
+        guard let ids = removalRequest?.ids else { return "" }
+        let holding = books.filter { !Set($0.pages).isDisjoint(with: ids) }
+        guard !holding.isEmpty else { return "" }
+        let names = holding.prefix(3).map { "“" + $0.title + "”" }.joined(separator: ", ")
+        let what = ids.count > 1 ? "Some are" : "It is"
+        return "\n\n" + what + " also in " + (holding.count == 1 ? "the book " : String(holding.count) + " books: ") + names
+            + (holding.count > 3 ? " and more" : "") + ", and will be taken out of " + (holding.count == 1 ? "it." : "them.")
     }
 
     func confirmRemoval(_ request: RemovalRequest?) {
@@ -361,6 +393,10 @@ final class AppModel: ObservableObject {
             preview = nil                       // nothing to keep of a page that is going away
             editing = false
             showPage(next.id)
+        }
+        // a removed page leaves every book it was in
+        if books.contains(where: { !Set($0.pages).isDisjoint(with: ids) }) {
+            books = books.map { b in var b = b; b.pages.removeAll { ids.contains($0) }; return b }
         }
         for id in ids {
             guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
