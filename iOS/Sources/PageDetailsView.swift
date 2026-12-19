@@ -33,6 +33,14 @@ struct PageDetailsView: View {
                         TextField("What it shows, what inspired it…", text: $details.about, axis: .vertical)
                             .lineLimit(3...10)
                     }
+                    LabeledField("Artist") {
+                        TextField(ArtistProfile.current.isSet ? "You (" + ArtistProfile.current.name + ")" : "You",
+                                  text: $details.artist)
+                            .textContentType(.name)
+                        Text("Leave empty for your own work. For someone else's, their name goes on the pictures instead of yours.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Section {
                     TextField("Anything you want to remember", text: $details.notes, axis: .vertical)

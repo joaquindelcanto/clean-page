@@ -42,7 +42,7 @@ struct ProjectRecord: Codable, Identifiable {
     // Written by hand so that projects saved by an older version still open after new fields are added.
     enum CodingKeys: String, CodingKey {
         case id, created, modified, name, rotation, quad, settings, sourcePath, sourceBookmark, originalFileName
-        case dateMade, media, about = "description", notes
+        case dateMade, media, about = "description", notes, artist
     }
 
     func encode(to encoder: Encoder) throws {
@@ -62,6 +62,7 @@ struct ProjectRecord: Codable, Identifiable {
         if !details.media.isEmpty { try c.encode(details.media, forKey: .media) }
         if !details.about.isEmpty { try c.encode(details.about, forKey: .about) }
         if !details.notes.isEmpty { try c.encode(details.notes, forKey: .notes) }
+        if !details.artist.isEmpty { try c.encode(details.artist, forKey: .artist) }
     }
 
     init(from decoder: Decoder) throws {
@@ -79,7 +80,8 @@ struct ProjectRecord: Codable, Identifiable {
         details = PageDetails(dateMade: (try? c.decodeIfPresent(String.self, forKey: .dateMade)) ?? "",
                               media: (try? c.decodeIfPresent(String.self, forKey: .media)) ?? "",
                               about: (try? c.decodeIfPresent(String.self, forKey: .about)) ?? "",
-                              notes: (try? c.decodeIfPresent(String.self, forKey: .notes)) ?? "")
+                              notes: (try? c.decodeIfPresent(String.self, forKey: .notes)) ?? "",
+                              artist: (try? c.decodeIfPresent(String.self, forKey: .artist)) ?? "")
     }
 }
 
@@ -90,6 +92,7 @@ struct PageDetails: Equatable {
     var media = ""         // "Colored pencil on paper"
     var about = ""         // the description
     var notes = ""         // private: never written into saved pictures
+    var artist = ""        // who made it, when not the artist profile's owner (Dec 19); empty = the profile
 
     /// The text other apps show as the picture's description: the description, then "Media, date."
     func caption() -> String {

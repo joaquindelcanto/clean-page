@@ -77,6 +77,10 @@ struct ProjectsView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button { model.showArtistProfile = true } label: { Image(systemName: "signature") }
+                    .accessibilityLabel("Artist profile")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { model.showGuide = true } label: { Image(systemName: "questionmark.circle") }
                     .accessibilityLabel("How to use Clean Page")
             }
@@ -113,6 +117,7 @@ struct ProjectsView: View {
             picked = picked.filter { id in model.items.contains { $0.id == id } }
             if model.items.isEmpty { selecting = false }
         }
+        .sheet(isPresented: $model.showArtistProfile) { ArtistProfileView() }
         .sheet(item: $detailsFor) { item in
             PageDetailsView(item: item).environmentObject(model)
         }

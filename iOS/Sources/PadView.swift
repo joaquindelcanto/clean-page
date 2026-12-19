@@ -80,10 +80,15 @@ private struct PadSidebar: View {
         .navigationTitle("Pages")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button { model.showArtistProfile = true } label: { Image(systemName: "signature") }
+                    .accessibilityLabel("Artist profile")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { model.showGuide = true } label: { Image(systemName: "questionmark.circle") }
                     .accessibilityLabel("How to use Clean Page")
             }
         }
+        .sheet(isPresented: $model.showArtistProfile) { ArtistProfileView() }
         .sheet(item: $detailsFor) { item in
             PageDetailsView(item: item).environmentObject(model)
         }

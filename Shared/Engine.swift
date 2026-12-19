@@ -376,9 +376,11 @@ enum Engine {
     struct FileText {
         var title: String
         var caption: String
-        init(name: String, details: PageDetails?) {
+        var signature: Signature?
+        init(name: String, details: PageDetails?, signature: Signature? = nil) {
             title = name.trimmingCharacters(in: .whitespacesAndNewlines)
             caption = details?.caption() ?? ""
+            self.signature = signature
         }
     }
 
@@ -409,6 +411,19 @@ enum Engine {
                 tiff[kCGImagePropertyTIFFImageDescription] = t.caption
                 png[kCGImagePropertyPNGDescription] = t.caption
             }
+            if let sig = t.signature {
+                // the artist and copyright where photo apps, galleries and print shops look for them
+                iptc[kCGImagePropertyIPTCByline] = [sig.artist]
+                iptc[kCGImagePropertyIPTCCopyrightNotice] = sig.copyright
+                var contact: [CFString: Any] = [:]
+                if !sig.link.isEmpty { contact[kCGImagePropertyIPTCContactInfoWebURLs] = sig.link }
+                if !sig.email.isEmpty { contact[kCGImagePropertyIPTCContactInfoEmails] = sig.email }
+                if !contact.isEmpty { iptc[kCGImagePropertyIPTCCreatorContactInfo] = contact }
+                tiff[kCGImagePropertyTIFFArtist] = sig.artist
+                tiff[kCGImagePropertyTIFFCopyright] = sig.copyright
+                png[kCGImagePropertyPNGAuthor] = sig.artist
+                png[kCGImagePropertyPNGCopyright] = sig.copyright
+            }
             if !iptc.isEmpty { props[kCGImagePropertyIPTCDictionary] = iptc }
             if type == .png && !png.isEmpty { props[kCGImagePropertyPNGDictionary] = png }
         }
@@ -435,7 +450,8 @@ enum Engine {
     /// Saves the cleaned JPEG and any extras under `name`. Returns the files written, or nil on failure.
     /// Writes a one-page PDF exactly `width` x `height` inches with the image filling the page.
     /// The image is embedded as a JPEG so the PDF stays about the same size as the JPEG file.
-    static func writePDF(_ image: CGImage, width: Double, height: Double, to url: URL, title: String, subject: String = "") -> Bool {
+    static func writePDF(_ image: CGImage, width: Double, height: Double, to url: URL, title: String, subject: String = "",
+                         author: String = "") -> Bool {
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
         let opts: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95]
@@ -446,6 +462,7 @@ enum Engine {
         var box = CGRect(x: 0, y: 0, width: width * 72, height: height * 72)      // PDF units are points: 72 per inch
         var info: [CFString: Any] = [kCGPDFContextTitle: title, kCGPDFContextCreator: "Clean Page"]
         if !subject.isEmpty { info[kCGPDFContextSubject] = subject }
+        if !author.isEmpty { info[kCGPDFContextAuthor] = author }
         guard let ctx = CGContext(url as CFURL, mediaBox: &box, info as CFDictionary) else { return false }
         ctx.beginPDFPage(nil)
         ctx.interpolationQuality = .high
@@ -460,8 +477,8 @@ enum Engine {
 
     static func export(_ s: PageSession, settings: PhotoSettings, source: URL, name: String, folder: URL?, instagram: Bool, png: Bool,
                        print: PrintSpec? = nil, printPDF: Bool = false, original: OriginalNaming? = nil,
-                       details: PageDetails? = nil, title: String? = nil) -> [URL]? {
-        let text = FileText(name: title ?? name, details: details)      // title: the page's own name, not "name 2"
+                       details: PageDetails? = nil, title: String? = nil, signature: Signature? = nil) -> [URL]? {
+        let text = FileText(name: title ?? name, details: details, signature: signature)      // title: the page's own name, not "name 2"
         let dir = folder ?? source.deletingLastPathComponent().appendingPathComponent("Cleaned", isDirectory: true)
         do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch { return nil }
         let base = safeName(name, fallback: source)
@@ -492,7 +509,8 @@ enum Engine {
                 if write(cg, to: url, type: .jpeg, quality: 0.95, dpi: dpi, text: text) { written.append(url) }
                 if printPDF {
                     let pdfURL = dir.appendingPathComponent(printName + ".pdf")
-                    if writePDF(cg, width: info.width, height: info.height, to: pdfURL, title: text.title.isEmpty ? base : text.title, subject: text.caption) { written.append(pdfURL) }
+                    if writePDF(cg, width: info.width, height: info.height, to: pdfURL, title: text.title.isEmpty ? base : text.title, subject: text.caption,
+                                author: text.signature?.artist ?? "") { written.append(pdfURL) }
                 }
             }
         }

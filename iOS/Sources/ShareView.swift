@@ -7,6 +7,8 @@ struct ShareView: View {
     @Environment(\.scenePhase) private var phase
     @State private var sharing = false        // Apple's share menu is open over this screen
     @State private var leftApp = false        // ...and the person went to another app from it (Instagram, say)
+    @State private var profile = ArtistProfile.current
+    @State private var showProfile = false
 
     var body: some View {
         NavigationStack {
@@ -23,6 +25,8 @@ struct ShareView: View {
                     Text(totalText)
                         .monospacedDigit()
                 }
+
+                inTheFiles
 
                 Section {
                     Button {
@@ -49,7 +53,21 @@ struct ShareView: View {
                     .listRowInsets(EdgeInsets())
                 }
             }
-            .onAppear { model.prepareShareFiles() }
+            .onAppear {
+                model.signShare = true
+                model.prepareShareFiles()
+                if !profile.isSet && !ArtistProfile.asked {        // the first share: offer to sign pictures
+                    ArtistProfile.asked = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showProfile = true }
+                }
+            }
+            .onChange(of: model.signShare) { _, _ in model.prepareShareFiles() }
+            .sheet(isPresented: $showProfile, onDismiss: {
+                profile = ArtistProfile.current
+                model.prepareShareFiles()
+            }) {
+                ArtistProfileView()
+            }
             // Sharing that continues in another app (Instagram opens itself to post) may leave its own screen and
             // Apple's share menu behind. Coming back to Clean Page from there closes all of them.
             .onChange(of: phase) { _, now in
@@ -69,6 +87,37 @@ struct ShareView: View {
             }
         }
         .presentationDetents([.large])
+    }
+
+    /// What other apps will see in the pictures: the name and details, and the signature (user, Dec 19).
+    private var inTheFiles: some View {
+        let item = model.selectedItem
+        let signature: Signature? = Signature.make(profile: profile, details: item?.details)
+        let caption: String = item?.details.caption() ?? ""
+        return Section {
+            if signature != nil {
+                Toggle("Sign these pictures", isOn: $model.signShare).tint(.green)
+            }
+            infoRow("Title", item?.name ?? "")
+            if !caption.isEmpty { infoRow("Description", caption) }
+            if let signature, model.signShare {
+                ForEach(signature.lines, id: \.label) { infoRow($0.label, $0.value) }
+            }
+            Button(profile.isSet ? "Edit Artist Profile…" : "Add Your Name to Shared Pictures…") { showProfile = true }
+        } header: {
+            Text("In the files")
+        } footer: {
+            Text("Photo apps, galleries and print shops can read these. Instagram and most messaging apps remove them when you post.")
+        }
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        LabeledContent {
+            Text(value).lineLimit(3).multilineTextAlignment(.trailing)
+        } label: {
+            Text(label)
+        }
+        .font(.subheadline)
     }
 
     private var printSubtitle: String {

@@ -20,6 +20,7 @@ struct CleanPageApp: App {
         .commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton()
+                Button("Artist Profile…") { model.showArtistProfile = true }
             }
             CommandGroup(replacing: .newItem) {
                 Button("Add Photos…") { model.showOpenPanel() }
@@ -109,6 +110,11 @@ struct ContentView: View {
         .sheet(isPresented: $model.showShare) {
             ShareExportSheet()
                 .environmentObject(model)
+        }
+        // the artist profile opens over the main window, or over Share / Export when that is open
+        .sheet(isPresented: Binding(get: { model.showArtistProfile && !model.showShare },
+                                    set: { if !$0 { model.showArtistProfile = false } })) {
+            ArtistProfileSheet()
         }
         .sheet(item: namingShown) { item in
             NewPieceSheet(item: item)
@@ -472,6 +478,7 @@ struct ShareExportSheet: View {
                 if !allPages && model.shareFiles == nil { ProgressView().controlSize(.small) }
                 Text(verbatim: totalNote).font(.caption).foregroundStyle(.secondary)
             }
+            InTheFiles(allPages: allPages)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: destinationNote)
                     .font(.caption)
@@ -506,7 +513,20 @@ struct ShareExportSheet: View {
         }
         .padding(22)
         .frame(width: 460)
-        .onAppear { model.prepareShareFiles() }
+        .onAppear {
+            model.signShare = true
+            model.prepareShareFiles()
+            if !ArtistProfile.current.isSet && !ArtistProfile.asked {      // the first share: offer to sign pictures
+                ArtistProfile.asked = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.showArtistProfile = true }
+            }
+        }
+        .onChange(of: model.signShare) { _ in model.prepareShareFiles() }
+        .sheet(isPresented: Binding(get: { model.showArtistProfile && model.showShare },
+                                    set: { if !$0 { model.showArtistProfile = false } }),
+               onDismiss: { model.prepareShareFiles() }) {
+            ArtistProfileSheet()
+        }
     }
 
     private func row<T: View>(_ toggle: T, _ file: ShareFile?) -> some View {
@@ -552,6 +572,104 @@ struct ShareExportSheet: View {
         panel.prompt = "Choose"
         panel.directoryURL = saveFolder
         if panel.runModal() == .OK, let url = panel.url { saveFolderPath = url.path }
+    }
+}
+
+/// What other apps will see in the pictures: the name and details, and the signature (user, Dec 19).
+struct InTheFiles: View {
+    @EnvironmentObject var model: AppModel
+    let allPages: Bool
+
+    var body: some View {
+        let profile = ArtistProfile.current
+        let item = model.selectedItem
+        let signature: Signature? = Signature.make(profile: profile, details: allPages ? nil : item?.details)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("In the files").font(.headline)
+                Spacer()
+                Button(profile.isSet ? "Edit Artist Profile…" : "Add Your Name…") { model.showArtistProfile = true }
+                    .controlSize(.small)
+            }
+            if signature != nil {
+                Toggle("Sign these pictures", isOn: $model.signShare)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
+                if allPages {
+                    line("Title", "Each page's name")
+                    line("Description", "Each page's description, media and date")
+                } else {
+                    line("Title", item?.name ?? "")
+                    let caption = item?.details.caption() ?? ""
+                    if !caption.isEmpty { line("Description", caption) }
+                }
+                if let signature, model.signShare {
+                    ForEach(signature.lines, id: \.label) { line($0.label, $0.value) }
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    private func line(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Text(verbatim: value).lineLimit(2)
+        }
+    }
+}
+
+/// The artist profile: set up once, then written into every picture shared or exported (user, Dec 19).
+struct ArtistProfileSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var profile = ArtistProfile.current
+    private let firstTime = !ArtistProfile.current.isSet
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Artist Profile").font(.title2.bold())
+            Text("Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this Mac only.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Form {
+                TextField("Name", text: $profile.name, prompt: Text("As you sign your work"))
+                TextField("Website or social", text: $profile.link, prompt: Text("instagram.com/you"))
+                TextField("Email (optional)", text: $profile.email, prompt: Text("Goes into every picture you share"))
+            }
+            GroupBox("Each picture you share will say") {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let s = Signature.make(profile: profile, details: nil) {
+                        ForEach(s.lines, id: \.label) { l in
+                            HStack(alignment: .top) {
+                                Text(l.label).foregroundStyle(.secondary).frame(width: 74, alignment: .leading)
+                                Text(verbatim: l.value)
+                            }
+                        }
+                    } else {
+                        Text("Type your name to see what your pictures will say.").foregroundStyle(.secondary)
+                    }
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+            }
+            Text("The copyright year is the year a picture is shared. Turn off Sign These Pictures to leave it off one share. A piece someone else made can name its own artist under About the Piece.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(firstTime ? "Not Now" : "Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    ArtistProfile.current = profile
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 460)
     }
 }
 
@@ -745,6 +863,10 @@ struct AdjustmentsPanel: View {
             TextField("Description", text: $item.details.about, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...8)
+            TextField(ArtistProfile.current.isSet ? "Artist: you (" + ArtistProfile.current.name + ")" : "Artist: you",
+                      text: $item.details.artist)
+                .textFieldStyle(.roundedBorder)
+                .help("Leave empty for your own work. For someone else's piece, their name goes on the pictures instead of yours.")
             TextField("Notes", text: $item.details.notes, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...6)

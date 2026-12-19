@@ -670,6 +670,8 @@ final class AppModel: ObservableObject {
     /// Every kind of picture the Share / Export sheet offers for the selected page, made when it opens so each one's
     /// size can be shown and sharing is instant. Nil while they're being made.
     @Published var shareFiles: ShareFiles?
+    @Published var signShare = true          // sign this share or export with the artist profile; on again each time
+    @Published var showArtistProfile = false
     private var shareTicket = 0
 
     func prepareShareFiles() {
@@ -679,6 +681,7 @@ final class AppModel: ObservableObject {
         let ticket = shareTicket
         let current = !isLoading && sessionItem == item.id ? session : nil
         let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings, name = item.name, details = item.details
+        let signature: Signature? = signShare ? Signature.make(details: details) : nil
         let print: PrintSpec? = settings.printSpec.isValid ? settings.printSpec : nil
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
         work.async { [weak self] in
@@ -689,7 +692,7 @@ final class AppModel: ObservableObject {
                 if let s = current ?? PageSession(url: url, quad: quad, rotation: rotation),
                    let written = Engine.export(s, settings: settings, source: url, name: name, folder: folder,
                                                instagram: true, png: true, print: print, printPDF: print != nil,
-                                               original: .prefixed, details: details, title: name) {
+                                               original: .prefixed, details: details, title: name, signature: signature) {
                     for (i, file) in written.enumerated() {
                         let f = ShareFile(file), last = file.lastPathComponent
                         if i == 0 { made.main = f }
@@ -722,6 +725,7 @@ final class AppModel: ObservableObject {
     func export(all: Bool, instagram: Bool, png: Bool, folder: URL, original: Bool, originalPrefix: Bool) {
         let targets: [PhotoItem] = all ? items : (selectedItem.map { [$0] } ?? [])
         guard !targets.isEmpty, !exporting else { return }
+        let sign = signShare
         exporting = true
         message = "Exporting…"
         let wantPrint = printEnabled
@@ -752,7 +756,8 @@ final class AppModel: ObservableObject {
                     if let s = s, let files = Engine.export(s, settings: job.settings, source: job.url, name: saveName, folder: folder, instagram: instagram, png: png,
                                                            print: wantPrint && job.settings.printSpec.isValid ? job.settings.printSpec : nil,
                                                            printPDF: wantPDF, original: original ? (originalPrefix ? .prefixed : .suffixed) : nil,
-                                                           details: job.details, title: job.name) {
+                                                           details: job.details, title: job.name,
+                                                           signature: sign ? Signature.make(details: job.details) : nil) {
                         ok = true
                         lastFolder = files.first?.deletingLastPathComponent()
                     }

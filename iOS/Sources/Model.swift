@@ -689,6 +689,8 @@ final class AppModel: ObservableObject {
     /// Every kind of picture the Share screen offers for the open page, made when it opens so each one's size can be
     /// shown and sharing is instant. Nil while they're being made.
     @Published var shareFiles: ShareFiles?
+    @Published var signShare = true        // sign this share with the artist profile; on again each time Share opens
+    @Published var showArtistProfile = false
     private var shareTicket = Ticket()
 
     func prepareShareFiles() {
@@ -698,6 +700,7 @@ final class AppModel: ObservableObject {
         let current = hasSession ? session : nil
         let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings, name = item.name
         let details = item.details
+        let signature: Signature? = signShare ? Signature.make(details: details) : nil
         let print: PrintSpec? = settings.printSpec.isValid ? settings.printSpec : nil
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
         work.async { [weak self] in
@@ -708,7 +711,7 @@ final class AppModel: ObservableObject {
                 if let s = current ?? PageSession(url: url, quad: quad, rotation: rotation),
                    let written = Engine.export(s, settings: settings, source: url, name: name, folder: folder,
                                                instagram: true, png: true, print: print, printPDF: print != nil,
-                                               details: details) {
+                                               details: details, signature: signature) {
                     for (i, file) in written.enumerated() {
                         let f = ShareFile(file)
                         let ext = file.pathExtension.lowercased()
