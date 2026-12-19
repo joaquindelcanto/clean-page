@@ -46,23 +46,22 @@ extension AppModel {
         }
     }
 
-    /// Closes the page, shrinking its picture back into its grid square.
-    func closePage() {
+    /// Closes the page, shrinking its picture back into its grid square. `velocity` is how fast the finger was
+    /// moving when it let go of a pulled-down picture (points a second), so the picture carries on from there
+    /// without stopping first (user, Dec 19).
+    func closePage(velocity: CGSize = .zero) {
         guard let id = pageShown, flight == nil, !pageClosing else { return }
         pageClosing = true
-        // The page may have been swiped to from one whose square is off screen: scroll the grid to it first.
-        revealInGrid = id
         let item = items.first { $0.id == id }
         let image: UIImage? = pullImage ?? currentPicture
         // where the picture is now (zoomed in, or pulled down and smaller, included)
         let page: CGRect? = pullImage != nil ? pulledRect : image.flatMap { currentPictureRect(for: $0) }
-        // a moment later the grid has scrolled and its squares know where they are
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+        let start = {
             if let item, let image, let page, let grid = self.cellFrames[item.id], grid.width > 0 {
                 self.flight = PageFlight(id: id, image: image, gridRect: grid, pageRect: page)
             }
             self.pageDebug = "close: flight \(self.flight != nil), page \(Int(self.pictureFrame.width))x\(Int(self.pictureFrame.height))"
-            self.pageAnimator.run(to: 0) {
+            self.pageAnimator.run(to: 0, velocity: self.flight.map { Self.progressSpeed(velocity, from: $0.pageRect, to: $0.gridRect) } ?? 0) {
                 self.pageShown = nil
                 self.flight = nil
                 self.pull = .zero
@@ -73,6 +72,26 @@ extension AppModel {
                 if self.selection == id { self.selection = nil }
             }
         }
+        // The page may have been swiped to from one whose square is off screen: then the grid scrolls to it first,
+        // and a moment later its square knows where it is. Otherwise the picture sets off at once.
+        if let grid = cellFrames[id], let screen = Presenter.top()?.view.window?.bounds,
+           screen.insetBy(dx: 0, dy: 100).contains(grid) {
+            start()
+        } else {
+            revealInGrid = id
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: start)
+        }
+    }
+
+    /// The finger's speed as a speed of the open/close progress along the picture's way from the page (1) to
+    /// its grid square (0): the part of it that points along that way.
+    static func progressSpeed(_ v: CGSize, from page: CGRect, to grid: CGRect) -> CGFloat {
+        let dx: CGFloat = page.midX - grid.midX
+        let dy: CGFloat = page.midY - grid.midY
+        let length2: CGFloat = dx * dx + dy * dy
+        guard length2 > 100 else { return 0 }
+        let along: CGFloat = (v.width * dx + v.height * dy) / length2
+        return max(-8, min(8, along))
     }
 
     /// The picture on screen as an image: the cleaned picture, or what stands in for it.
@@ -186,7 +205,7 @@ struct PulledPicture: View {
 final class PageAnimator: NSObject, ObservableObject {
     @Published private(set) var progress: CGFloat = 0
     private var link: CADisplayLink?
-    private var from: CGFloat = 0, to: CGFloat = 0, start: CFTimeInterval = 0
+    private var from: CGFloat = 0, to: CGFloat = 0, start: CFTimeInterval = 0, v0: Double = 0
     private var done: (() -> Void)?
     private let slow: Double = UserDefaults.standard.bool(forKey: "CPSlow") ? 8 : 1
     private var duration: Double { 0.34 * slow }
@@ -198,9 +217,10 @@ final class PageAnimator: NSObject, ObservableObject {
         progress = value
     }
 
-    func run(to target: CGFloat, completion: @escaping () -> Void) {
+    /// Moves to `target`, setting off at `velocity` (progress a second) — zero starts from rest.
+    func run(to target: CGFloat, velocity: CGFloat = 0, completion: @escaping () -> Void) {
         link?.invalidate()
-        from = progress; to = target; done = completion; start = CACurrentMediaTime()
+        from = progress; to = target; v0 = Double(velocity) / slow; done = completion; start = CACurrentMediaTime()
         let l = CADisplayLink(target: self, selector: #selector(step(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common)
@@ -209,10 +229,14 @@ final class PageAnimator: NSObject, ObservableObject {
 
     @objc private func step(_ l: CADisplayLink) {
         let t = CACurrentMediaTime() - start
-        // a critically damped spring from rest, scaled to land exactly at the end (no last-frame jump)
-        let spring = { (s: Double) in 1 - (1 + self.omega * s) * exp(-self.omega * s) }
-        let x = t >= duration ? 1 : spring(t) / spring(duration)
-        progress = from + (to - from) * CGFloat(x)
+        // a critically damped spring setting off at v0, with its tiny remainder taken out evenly so it lands
+        // exactly at the end (no last-frame jump)
+        let a: Double = Double(from - to)
+        let b: Double = v0 + omega * a
+        let w: Double = omega
+        let curve = { (s: Double) -> Double in (a + b * s) * exp(-w * s) }
+        let left: Double = t >= duration ? 0 : curve(t) - curve(duration) * t / duration
+        progress = to + CGFloat(left)
         if t >= duration {
             l.invalidate(); link = nil
             let d = done; done = nil

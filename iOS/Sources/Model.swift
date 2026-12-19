@@ -222,7 +222,7 @@ final class AppModel: ObservableObject {
                         }
                     }
                 }
-                after(22) { self.closePage() }
+                after(22) { self.closePage(velocity: CGSize(width: 10, height: 92)) }   // the finger still moving as it lets go
             }
             return
         }

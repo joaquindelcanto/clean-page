@@ -322,7 +322,7 @@ private struct PageStrip: View {
                 dragKind = nil
                 guard p == .down, model.flight == nil, !model.pageClosing else { return }
                 if v.translation.height > 110 || v.predictedEndTranslation.height > 280 {
-                    model.closePage()
+                    model.closePage(velocity: v.velocity)
                 } else {
                     model.cancelPull()
                 }
