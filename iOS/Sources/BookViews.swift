@@ -135,14 +135,16 @@ struct BooksSection: View {
                     model.bookToSetUp = id
                     model.openBook = id
                 } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: "plus").font(.title2.weight(.semibold))
-                        Text("New Book").font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(Theme.accent)
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(0.8, contentMode: .fit)
-                    .background(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Theme.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        .aspectRatio(0.8, contentMode: .fit)
+                        .overlay {
+                            VStack(spacing: 6) {
+                                Image(systemName: "plus").font(.title2.weight(.semibold))
+                                Text("New Book").font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(Theme.accent)
+                        }
                 }
                 .buttonStyle(.plain)
             }
@@ -176,8 +178,10 @@ struct BookScreen: View {
                 BookReader(bookID: id, book: book, show: false, index: $index,
                            onClose: { close() }, onArrange: { showArrange = true },
                            onSettings: { showSettings = true }, onShow: { showing = true })
-                    .fullScreenCover(isPresented: $showArrange) {
-                        ArrangeBookView(bookID: id).environmentObject(model)
+                    .background {
+                        Color.clear.fullScreenCover(isPresented: $showArrange) {
+                            ArrangeBookView(bookID: id).environmentObject(model)
+                        }
                     }
                     .sheet(isPresented: $showSettings) {
                         BookSettingsView(bookID: id, onDelete: { close() }).environmentObject(model)
@@ -605,12 +609,18 @@ struct BookPager: UIViewControllerRepresentable {
             return c
         }
 
+        var turningByCode = false             // a turn asked for by a tap on the strip, not by a finger on the page
+
         func show(_ i: Int, in pvc: UIPageViewController, animated: Bool) {
             let start = first(of: i)
             let vcs: [UIViewController] = (parent.spread ? [start, start + 1] : [start]).compactMap { controller($0) }
             guard vcs.count == (parent.spread ? 2 : 1) else { return }
             let forward = (firstShown(pvc) ?? -1) < start
-            pvc.setViewControllers(vcs, direction: forward ? .forward : .reverse, animated: animated && pvc.viewControllers?.isEmpty == false)
+            let animate = animated && pvc.viewControllers?.isEmpty == false
+            turningByCode = animate
+            pvc.setViewControllers(vcs, direction: forward ? .forward : .reverse, animated: animate) { [weak self] _ in
+                self?.turningByCode = false
+            }
         }
 
         func pageViewController(_ pvc: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
@@ -629,7 +639,7 @@ struct BookPager: UIViewControllerRepresentable {
 
         func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool,
                                 previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
-            guard completed, let i = firstShown(pvc) else { return }
+            guard completed, !turningByCode, let i = firstShown(pvc) else { return }
             let target = parent.spread ? i + 1 : i            // in a spread, its right-hand page stands for it
             DispatchQueue.main.async { self.parent.index = target }
         }
