@@ -189,8 +189,9 @@ public static unsafe class Engine
     /// `original` also saves the photo exactly as taken: true names it "[ORIGINAL] name", false "name original".
     public static List<string>? Export(IImageCodec codec, PageSession s, PhotoSettings settings, string source, string name, string? folder,
                                        bool instagram, bool png, PrintSpec? print, bool printPDF, bool? original = null,
-                                       PageDetails? details = null, string? title = null)
+                                       PageDetails? details = null, string? title = null, Signature? signature = null)
     {
+        var sig = signature;
         string fileTitle = (title ?? name).Trim(), caption = details?.Caption() ?? "";   // written into the pictures
         string dir = folder ?? Path.Combine(Path.GetDirectoryName(source) ?? ".", "Cleaned");
         try { Directory.CreateDirectory(dir); } catch { return null; }
@@ -199,18 +200,18 @@ public static unsafe class Engine
         var main = Render(s, settings, true, OutputKind.Main);
         if (main == null) return null;
         string mainPath = Path.Combine(dir, baseName + ".jpg");
-        if (!Write(mainPath, FileText.AddToJpeg(codec.EncodeJpeg(main, 92), fileTitle, caption))) return null;
+        if (!Write(mainPath, FileText.AddToJpeg(codec.EncodeJpeg(main, 92), fileTitle, caption, sig))) return null;
         written.Add(mainPath);
         if (png)
         {
             main.WhiteToAlpha();
             string p = Path.Combine(dir, baseName + " transparent.png");
-            if (Write(p, FileText.AddToPng(codec.EncodePng(main), fileTitle, caption))) written.Add(p);
+            if (Write(p, FileText.AddToPng(codec.EncodePng(main), fileTitle, caption, sig))) written.Add(p);
         }
         if (instagram && Render(s, settings, true, OutputKind.Instagram) is { } ig)
         {
             string p = Path.Combine(dir, baseName + " 3x4 IG.jpg");
-            if (Write(p, FileText.AddToJpeg(codec.EncodeJpeg(ig, 92), fileTitle, caption))) written.Add(p);
+            if (Write(p, FileText.AddToJpeg(codec.EncodeJpeg(ig, 92), fileTitle, caption, sig))) written.Add(p);
         }
         if (print is { } spec && GetPrintInfo(s, settings, spec) is { } info && Render(s, settings, true, OutputKind.Print, spec) is { } full)
         {
@@ -221,11 +222,11 @@ public static unsafe class Engine
             string printName = baseName + " " + PrintSpec.Label(info.Width, info.Height);
             var jpeg = Jpeg.WithDPI(codec.EncodeJpeg(sized, 95), dpi);
             string p = Path.Combine(dir, printName + ".jpg");
-            if (Write(p, FileText.AddToJpeg(jpeg, fileTitle, caption))) written.Add(p);
+            if (Write(p, FileText.AddToJpeg(jpeg, fileTitle, caption, sig))) written.Add(p);
             if (printPDF)
             {
                 string pdf = Path.Combine(dir, printName + ".pdf");
-                if (Write(pdf, Pdf.SinglePage(jpeg, info.Width, info.Height, fileTitle.Length > 0 ? fileTitle : baseName, caption))) written.Add(pdf);
+                if (Write(pdf, Pdf.SinglePage(jpeg, info.Width, info.Height, fileTitle.Length > 0 ? fileTitle : baseName, caption, sig?.Artist ?? ""))) written.Add(pdf);
             }
         }
         if (original is bool prefixed)

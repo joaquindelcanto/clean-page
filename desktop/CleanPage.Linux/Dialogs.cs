@@ -161,6 +161,10 @@ public sealed class ShareDialog
     readonly Adw.ActionRow folderRow = Adw.ActionRow.New();
     readonly Button useDefault, export;
     readonly Spinner spinner = Spinner.New();
+    readonly Adw.PreferencesGroup inFiles = Adw.PreferencesGroup.New();
+    readonly Adw.SwitchRow signRow = Adw.SwitchRow.New();
+    readonly Button profileButton;
+    readonly List<Widget> fileLines = new();
     bool all, syncing;
 
     public ShareDialog(MainWindow win)
@@ -204,6 +208,22 @@ public sealed class ShareDialog
         Pref(originalRow, "Original photo", v => model.Prefs.AlsoOriginal = v);
         Pref(prefixRow, "Start its name with [ORIGINAL]", v => model.Prefs.OriginalPrefix = v);
 
+        // what other apps will see in the pictures (user, Dec 19)
+        model.SignShare = true;
+        inFiles.SetTitle("In the files");
+        profileButton = Btn("Edit Artist Profile…", () => new ArtistDialog(win.Window, model, () => { model.PrepareShareFiles(); Update(); }), "flat");
+        profileButton.Valign = Align.Center;
+        inFiles.SetHeaderSuffix(profileButton);
+        signRow.SetTitle("Sign these pictures");
+        signRow.OnNotify += (_, a) =>
+        {
+            if (syncing || a.Pspec.GetName() != "active") return;
+            model.SignShare = signRow.GetActive();
+            model.PrepareShareFiles();
+            Update();
+        };
+        inFiles.Add(signRow);
+
         var place = Adw.PreferencesGroup.New();
         folderRow.SetTitle("Export to");
         var choose = Btn("Choose…", () => win.ChooseFolder());
@@ -218,7 +238,7 @@ public sealed class ShareDialog
         export = Btn("Export", () => { model.Export(all); dialog.Close(); }, "suggested-action", "pill");
         export.Halign = Align.Center;
 
-        var body = VBox(18, scope, files, place, export);
+        var body = VBox(18, scope, files, inFiles, place, export);
         Margins(body, 18);
         var scroll = ScrolledWindow.New();
         scroll.SetPolicy(PolicyType.Never, PolicyType.Automatic);
@@ -235,6 +255,12 @@ public sealed class ShareDialog
         model.PrepareShareFiles();
         Update();
         dialog.Present(win.Window);
+        if (model.Prefs.ArtistName.Length == 0 && !model.Prefs.ArtistAsked)     // the first share: offer to sign pictures
+        {
+            model.Prefs.ArtistAsked = true;
+            model.SavePrefs();
+            new ArtistDialog(win.Window, model, () => { model.PrepareShareFiles(); Update(); });
+        }
     }
 
     void OnModelChanged(Change c) { if ((c & (Change.Share | Change.Preferences)) != 0) Update(); }
@@ -273,10 +299,90 @@ public sealed class ShareDialog
                 var chosen = model.ChosenShareFiles();
                 files.SetDescription((chosen.Count == 1 ? "1 file" : $"{chosen.Count} files") + ", " + Names.FileSize(chosen.Sum(x => x.Bytes)) + " in all.");
             }
+            var item = model.SelectedItem;
+            var signature = Signature.Make(p, all ? null : item?.Details);
+            signRow.Visible = signature != null;
+            signRow.SetActive(model.SignShare);
+            profileButton.SetLabel(p.ArtistName.Length > 0 ? "Edit Artist Profile…" : "Add Your Name…");
+            foreach (var w in fileLines) inFiles.Remove(w);
+            fileLines.Clear();
+            var lines = new List<(string, string)>();
+            if (all) { lines.Add(("Title", "Each page's name")); lines.Add(("Description", "Each page's description, media and date")); }
+            else if (item != null)
+            {
+                lines.Add(("Title", item.Name));
+                if (item.Details.Caption() is { Length: > 0 } c) lines.Add(("Description", c.Replace("\n\n", " ")));
+            }
+            if (signature != null && model.SignShare) lines.AddRange(signature.Lines());
+            foreach (var (label, value) in lines)
+            {
+                var row = Adw.ActionRow.New();
+                row.SetTitle(GLib.Markup.EscapeText(value));
+                row.SetSubtitle(label);
+                row.AddCssClass("property");
+                inFiles.Add(row);
+                fileLines.Add(row);
+            }
             folderRow.SetSubtitle(model.DestinationNote);
             useDefault.Visible = !string.IsNullOrEmpty(p.SaveFolder);
             export.Sensitive = !model.Exporting && (all ? model.Items.Count > 0 : model.SelectedItem != null);
         }
         finally { syncing = false; }
+    }
+}
+
+/// The artist profile: set up once, then written into every picture shared or exported (user, Dec 19).
+public sealed class ArtistDialog
+{
+    public ArtistDialog(Gtk.Window parent, AppModel model, Action? done)
+    {
+        var dialog = Adw.Dialog.New();
+        dialog.SetTitle("Artist Profile");
+        dialog.SetContentWidth(440);
+        var p = model.Prefs;
+        bool firstTime = p.ArtistName.Length == 0;
+        Adw.EntryRow Field(string title, string value) { var r = Adw.EntryRow.New(); r.SetTitle(title); r.SetText(value); return r; }
+        var name = Field("Name", p.ArtistName);
+        var link = Field("Website or social", p.ArtistLink);
+        var email = Field("Email (optional)", p.ArtistEmail);
+        var group = Adw.PreferencesGroup.New();
+        group.SetDescription("Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this computer only.");
+        group.Add(name); group.Add(link); group.Add(email);
+        var preview = Text("");
+        preview.Wrap = true;
+        preview.Xalign = 0;
+        preview.Selectable = true;
+        var previewGroup = Adw.PreferencesGroup.New();
+        previewGroup.SetTitle("Each picture you share will say");
+        previewGroup.SetDescription("The copyright year is the year a picture is shared. Turn off Sign These Pictures to leave it off one share. A piece someone else made can name its own artist under About the Piece.");
+        var frame = Frame.New(null);
+        Margins(preview, 12);
+        frame.SetChild(preview);
+        previewGroup.Add(frame);
+        void Show()
+        {
+            var probe = new Preferences { ArtistName = name.GetText(), ArtistLink = link.GetText(), ArtistEmail = email.GetText() };
+            preview.SetText(Signature.Make(probe, null) is { } s
+                ? string.Join("\n", s.Lines().Select(l => l.Label + ": " + l.Value))
+                : "Type your name to see what your pictures will say.");
+        }
+        name.OnChanged += (_, _) => Show(); link.OnChanged += (_, _) => Show(); email.OnChanged += (_, _) => Show();
+        Show();
+        var header = Adw.HeaderBar.New();
+        header.SetShowEndTitleButtons(false);
+        header.SetShowStartTitleButtons(false);
+        var cancel = Btn(firstTime ? "Not Now" : "Cancel", () => dialog.Close());
+        var save = Btn("Save", () => { model.SaveArtist(name.GetText(), link.GetText(), email.GetText()); dialog.Close(); }, "suggested-action");
+        header.PackStart(cancel);
+        header.PackEnd(save);
+        var body = VBox(18, group, previewGroup);
+        Margins(body, 18);
+        var view = Adw.ToolbarView.New();
+        view.AddTopBar(header);
+        view.SetContent(body);
+        dialog.SetChild(view);
+        dialog.SetDefaultWidget(save);
+        dialog.OnClosed += (_, _) => done?.Invoke();
+        dialog.Present(parent);
     }
 }

@@ -26,24 +26,39 @@ public static class FileText
 {
     static string Xml(string s) => System.Security.SecurityElement.Escape(s) ?? "";
 
-    static byte[]? Xmp(string title, string caption)
+    static byte[]? Xmp(string title, string caption, Signature? sig)
     {
         title = title.Trim(); caption = caption.Trim();
-        if (title.Length == 0 && caption.Length == 0) return null;
+        if (title.Length == 0 && caption.Length == 0 && sig == null) return null;
         var sb = new StringBuilder();
         sb.Append("<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>");
         sb.Append("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">");
-        sb.Append("<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">");
+        sb.Append("<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"");
+        if (sig != null) sb.Append(" xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"");
+        sb.Append(">");
         if (title.Length > 0) sb.Append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Xml(title)).Append("</rdf:li></rdf:Alt></dc:title>");
         if (caption.Length > 0) sb.Append("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Xml(caption)).Append("</rdf:li></rdf:Alt></dc:description>");
+        if (sig != null)
+        {
+            // the artist, the copyright line and how to reach them, where photo apps and galleries look
+            sb.Append("<dc:creator><rdf:Seq><rdf:li>").Append(Xml(sig.Artist)).Append("</rdf:li></rdf:Seq></dc:creator>");
+            sb.Append("<dc:rights><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Xml(sig.Copyright)).Append("</rdf:li></rdf:Alt></dc:rights>");
+            if (sig.Link.Length > 0 || sig.Email.Length > 0)
+            {
+                sb.Append("<Iptc4xmpCore:CreatorContactInfo rdf:parseType=\"Resource\">");
+                if (sig.Link.Length > 0) sb.Append("<Iptc4xmpCore:CiUrlWork>").Append(Xml(sig.Link)).Append("</Iptc4xmpCore:CiUrlWork>");
+                if (sig.Email.Length > 0) sb.Append("<Iptc4xmpCore:CiEmailWork>").Append(Xml(sig.Email)).Append("</Iptc4xmpCore:CiEmailWork>");
+                sb.Append("</Iptc4xmpCore:CreatorContactInfo>");
+            }
+        }
         sb.Append("</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 
     /// Adds an XMP block to a JPEG, after its JFIF header if it has one.
-    public static byte[] AddToJpeg(byte[] jpeg, string title, string caption)
+    public static byte[] AddToJpeg(byte[] jpeg, string title, string caption, Signature? sig = null)
     {
-        if (jpeg.Length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 || Xmp(title, caption) is not { } xmp) return jpeg;
+        if (jpeg.Length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 || Xmp(title, caption, sig) is not { } xmp) return jpeg;
         byte[] ns = Encoding.ASCII.GetBytes("http://ns.adobe.com/xap/1.0/\0");
         int len = 2 + ns.Length + xmp.Length;
         if (len > 65535) return jpeg;                                 // far longer than any description
@@ -59,9 +74,9 @@ public static class FileText
     }
 
     /// Adds an XMP block to a PNG, as an iTXt chunk right after its IHDR chunk.
-    public static byte[] AddToPng(byte[] png, string title, string caption)
+    public static byte[] AddToPng(byte[] png, string title, string caption, Signature? sig = null)
     {
-        if (png.Length < 33 || png[1] != (byte)'P' || Xmp(title, caption) is not { } xmp) return png;
+        if (png.Length < 33 || png[1] != (byte)'P' || Xmp(title, caption, sig) is not { } xmp) return png;
         var data = new List<byte>(Encoding.ASCII.GetBytes("XML:com.adobe.xmp"));
         data.AddRange(new byte[] { 0, 0, 0, 0, 0 });                 // end of keyword, no compression, no language, no translation
         data.AddRange(xmp);
@@ -142,7 +157,7 @@ public static class Pdf
 {
     /// A one-page PDF exactly `widthIn` x `heightIn` inches with the JPEG filling the page. The JPEG is embedded
     /// as it is, so the PDF is about the same size as the JPEG.
-    public static byte[] SinglePage(byte[] jpeg, double widthIn, double heightIn, string title, string subject = "")
+    public static byte[] SinglePage(byte[] jpeg, double widthIn, double heightIn, string title, string subject = "", string author = "")
     {
         var size = Jpeg.Size(jpeg) ?? throw new ArgumentException("not a JPEG");
         string pw = (widthIn * 72).ToString("0.###", CultureInfo.InvariantCulture);
@@ -164,7 +179,7 @@ public static class Pdf
         W("\nendstream\nendobj\n");
         string content = $"q {pw} 0 0 {ph} 0 0 cm /Im0 Do Q";
         Obj($"<< /Length {content.Length} >>\nstream\n{content}\nendstream");
-        Obj($"<< /Title {PdfText(title)}{(subject.Trim().Length > 0 ? " /Subject " + PdfText(subject) : "")} /Creator (Clean Page) /Producer (Clean Page) >>");
+        Obj($"<< /Title {PdfText(title)}{(subject.Trim().Length > 0 ? " /Subject " + PdfText(subject) : "")}{(author.Trim().Length > 0 ? " /Author " + PdfText(author) : "")} /Creator (Clean Page) /Producer (Clean Page) >>");
         long xref = ms.Position;
         W($"xref\n0 {offsets.Count + 1}\n0000000000 65535 f \n");
         foreach (var o in offsets) W(o.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n \n");

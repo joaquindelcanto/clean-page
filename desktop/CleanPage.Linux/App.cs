@@ -318,6 +318,7 @@ public sealed class MainWindow
         section1.Append("Add Photos…", "win.add");
         section1.Append("Rotate", "win.rotate");
         section1.Append("Share / Export…", "win.share");
+        section1.Append("Artist Profile…", "win.artist");
         menu.AppendSection(null, section1);
         var section2 = Gio.Menu.New();
         section2.Append("Zoom In", "win.zoom-in");
@@ -366,6 +367,7 @@ public sealed class MainWindow
         Action("zoom-fit", () => Model.ZoomToFit(), "<Control>0");
         Action("guide", ShowGuide, "F1");
         Action("updates", () => Model.CheckForUpdates(Program.Version, "linux", userAsked: true));
+        Action("artist", () => new ArtistDialog(Window, Model, null));
         Action("about", ShowAbout);
         Action("close", () => Window.Close(), "<Control>w");
         app.SetAccelsForAction("app.quit", new[] { "<Control>q" });

@@ -23,6 +23,7 @@ public sealed class Inspector
     readonly TextBox dateBox = new() { Padding = new Thickness(8, 5, 8, 6) };
     readonly ComboBox mediaBox = new() { IsEditable = true, Padding = new Thickness(6, 4, 6, 5) };
     readonly TextBox aboutBox = new() { Padding = new Thickness(8, 5, 8, 6), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 56, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    readonly TextBox artistBox = new() { Padding = new Thickness(8, 5, 8, 6), ToolTip = "Leave empty for your own work. For someone else's piece, their name goes on the pictures instead of yours." };
     readonly TextBox notesBox = new() { Padding = new Thickness(8, 5, 8, 6), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 56, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly ToggleButton center, keep;
     readonly TextBlock framingNote = Text("", 12, true);
@@ -59,10 +60,12 @@ public sealed class Inspector
         mediaBox.DropDownOpened += (_, _) => { syncing = true; try { mediaBox.ItemsSource = Model.UsedMedia; } finally { syncing = false; } };
         aboutBox.TextChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { About = aboutBox.Text }); };
         notesBox.TextChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { Notes = notesBox.Text }); };
+        artistBox.TextChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { Artist = artistBox.Text }); };
         var aboutCard = Card(VStack(6,
             Text("Date or year made", 12, true), dateBox,
             Text("Media", 12, true), mediaBox,
             Text("Description", 12, true), aboutBox,
+            Text("Artist (leave empty if it's yours)", 12, true), artistBox,
             Text("Notes", 12, true), notesBox,
             Text("The name, date, media and description are added to the saved pictures. Notes stay in Clean Page.", 12, true)));
         ((FrameworkElement)((StackPanel)aboutCard.Child).Children[0]).Margin = new Thickness(0, 10, 0, 0);
@@ -173,6 +176,7 @@ public sealed class Inspector
                 if ((mediaBox.Text ?? "") != d.Media) mediaBox.Text = d.Media;
                 if (aboutBox.Text != d.About) aboutBox.Text = d.About;
                 if (notesBox.Text != d.Notes) notesBox.Text = d.Notes;
+                if (artistBox.Text != d.Artist) artistBox.Text = d.Artist;
                 center.IsChecked = !s.KeepPage;
                 keep.IsChecked = s.KeepPage;
                 framingNote.Text = s.KeepPage ? "Keeps the whole page, including its empty space." : "Centers the artwork inside an even margin.";

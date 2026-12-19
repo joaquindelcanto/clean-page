@@ -62,6 +62,7 @@ public sealed class ProjectRecord
         if (Details.Media.Length > 0) o["media"] = Details.Media;
         if (Details.About.Length > 0) o["description"] = Details.About;
         if (Details.Notes.Length > 0) o["notes"] = Details.Notes;
+        if (Details.Artist.Length > 0) o["artist"] = Details.Artist;
         return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -106,7 +107,8 @@ public sealed class ProjectRecord
             }
             r.SourcePath = Str(o, "sourcePath");
             r.OriginalFileName = Str(o, "originalFileName");
-            r.Details = new PageDetails(Str(o, "dateMade") ?? "", Str(o, "media") ?? "", Str(o, "description") ?? "", Str(o, "notes") ?? "");
+            r.Details = new PageDetails(Str(o, "dateMade") ?? "", Str(o, "media") ?? "", Str(o, "description") ?? "", Str(o, "notes") ?? "",
+                                        Str(o, "artist") ?? "");
             return r;
         }
         catch { return null; }
@@ -124,8 +126,10 @@ public sealed class ProjectRecord
 
 /// What the person knows about a piece, besides its name. All free text. Everything but the notes is also written
 /// into the pictures Clean Page saves (see `Engine.Export`). Same as PageDetails in Shared/Projects.swift.
-public sealed record PageDetails(string DateMade = "", string Media = "", string About = "", string Notes = "")
+public sealed record PageDetails(string DateMade = "", string Media = "", string About = "", string Notes = "", string Artist = "")
 {
+    // Artist (Dec 19): who made it, when not the artist profile's owner; empty = the profile
+
     /// The text other apps show as the picture's description: the description, then "Media, date."
     public string Caption()
     {
@@ -249,6 +253,8 @@ public sealed class Preferences
     public bool PrintEnabled;
     public bool PrintPDF;
     public string? SkippedVersion;          // "don't remind me" for this update
+    public string ArtistName = "", ArtistLink = "", ArtistEmail = "";   // the artist profile, written into shared pictures
+    public bool ArtistAsked;                // asked once, at the first share, to set it up
 
     static string FilePath => Path.Combine(ProjectStore.DataRoot, "preferences.json");
 
@@ -267,6 +273,10 @@ public sealed class Preferences
                 p.PrintEnabled = o["printEnabled"]?.GetValue<bool>() ?? p.PrintEnabled;
                 p.PrintPDF = o["printPDF"]?.GetValue<bool>() ?? p.PrintPDF;
                 p.SkippedVersion = o["skippedVersion"]?.GetValue<string>();
+                p.ArtistName = o["artistName"]?.GetValue<string>() ?? "";
+                p.ArtistLink = o["artistLink"]?.GetValue<string>() ?? "";
+                p.ArtistEmail = o["artistEmail"]?.GetValue<string>() ?? "";
+                p.ArtistAsked = o["artistAsked"]?.GetValue<bool>() ?? false;
             }
         }
         catch { }
@@ -282,11 +292,42 @@ public sealed class Preferences
         };
         if (SaveFolder != null) o["saveFolder"] = SaveFolder;
         if (SkippedVersion != null) o["skippedVersion"] = SkippedVersion;
+        if (ArtistName.Length > 0) o["artistName"] = ArtistName;
+        if (ArtistLink.Length > 0) o["artistLink"] = ArtistLink;
+        if (ArtistEmail.Length > 0) o["artistEmail"] = ArtistEmail;
+        if (ArtistAsked) o["artistAsked"] = true;
         try
         {
             Directory.CreateDirectory(ProjectStore.DataRoot);
             File.WriteAllText(FilePath, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
+    }
+}
+
+/// Who made a piece and how to reach them, as written into a shared picture (Dec 19). Same rules as the Apple
+/// apps' `Signature` (Shared/Artist.swift).
+public sealed record Signature(string Artist, string Copyright, string Link, string Email)
+{
+    /// "© 2026 Name. All rights reserved."
+    public static string CopyrightLine(string name, int year) => $"© {year} {name}. All rights reserved.";
+
+    /// The signature for a page shared now: its own artist if it names one, otherwise the profile's; null with no name.
+    public static Signature? Make(Preferences p, PageDetails? details, DateTime? when = null)
+    {
+        string other = (details?.Artist ?? "").Trim();
+        string name = other.Length > 0 ? other : p.ArtistName.Trim();
+        if (name.Length == 0) return null;
+        int year = (when ?? DateTime.Now).Year;
+        return new Signature(name, CopyrightLine(name, year), other.Length > 0 ? "" : p.ArtistLink.Trim(), other.Length > 0 ? "" : p.ArtistEmail.Trim());
+    }
+
+    /// What the share windows list, label and value.
+    public List<(string Label, string Value)> Lines()
+    {
+        var l = new List<(string, string)> { ("Artist", Artist), ("Copyright", Copyright) };
+        if (Link.Length > 0) l.Add(("Website", Link));
+        if (Email.Length > 0) l.Add(("Email", Email));
+        return l;
     }
 }

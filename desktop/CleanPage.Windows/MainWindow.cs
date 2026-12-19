@@ -222,6 +222,7 @@ public sealed class MainWindow : Window
         Item("Add Photos…", ChoosePhotos, "Ctrl+O");
         Item("Rotate", () => Model.RotateSelected(), "Ctrl+R");
         Item("Share / Export…", ShowShare, "Ctrl+E");
+        Item("Artist Profile…", () => new ArtistDialog(this, Model).ShowDialog());
         m.Items.Add(new Separator());
         Item("Zoom In", () => Model.ZoomIn(), "Ctrl++");
         Item("Zoom Out", () => Model.ZoomOut(), "Ctrl+−");

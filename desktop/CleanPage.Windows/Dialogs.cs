@@ -116,7 +116,9 @@ public sealed class ShareDialog : Window
     readonly Dictionary<CheckBox, TextBlock> sizes = new();
     readonly TextBlock total = Text("", 12, true), folderNote = Text("", 12, true), printNote = Text("", 12, true);
     readonly ProgressBar making = new() { IsIndeterminate = true, Height = 4 };
-    readonly Button useDefault, export;
+    readonly Button useDefault, export, profileButton;
+    readonly CheckBox sign = new() { Content = "Sign these pictures" };
+    readonly TextBlock inFiles = Text("", 12, true);
     bool all;
 
     public ShareDialog(MainWindow owner)
@@ -166,6 +168,17 @@ public sealed class ShareDialog : Window
         var card = Card(Line(main), Line(ig), Line(png), VStack(0, Line(print), Line(pdf, 24), printNote), VStack(0, Line(original), prefixRow));
         printNote.Margin = new Thickness(0, 0, 0, 10);
 
+        // what other apps will see in the pictures (user, Dec 19)
+        model.SignShare = true;
+        sign.Click += (_, _) => { model.SignShare = sign.IsChecked == true; model.PrepareShareFiles(); Update(); };
+        profileButton = Btn("Edit Artist Profile…", () => { new ArtistDialog(this, model).ShowDialog(); model.PrepareShareFiles(); Update(); });
+        inFiles.TextWrapping = TextWrapping.Wrap;
+        var filesTop = new DockPanel();
+        DockPanel.SetDock(profileButton, Dock.Right);
+        filesTop.Children.Add(profileButton);
+        filesTop.Children.Add(Text("In the files", 14, false, FontWeights.SemiBold));
+        var inFilesBox = VStack(6, filesTop, sign, inFiles);
+
         useDefault = Btn("Use Default", () => { model.SetSaveFolder(null); Update(); });
         var folderButtons = HStack(6, Btn("Choose Folder…", () => { owner.ChooseFolder(); Update(); }), useDefault);
         var folder = VStack(6, folderNote, folderButtons);
@@ -183,7 +196,7 @@ public sealed class ShareDialog : Window
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         buttons.Margin = new Thickness(0, 8, 0, 0);
 
-        var content = VStack(12, heading, scope, card, making, total, folder, buttons);
+        var content = VStack(12, heading, scope, card, making, total, inFilesBox, folder, buttons);
         content.Margin = new Thickness(24);
         Content = content;
 
@@ -191,6 +204,12 @@ public sealed class ShareDialog : Window
         Closed += (_, _) => model.Changed -= OnModelChanged;
         model.PrepareShareFiles();
         Update();
+        if (model.Prefs.ArtistName.Length == 0 && !model.Prefs.ArtistAsked)     // the first share: offer to sign pictures
+        {
+            model.Prefs.ArtistAsked = true;
+            model.SavePrefs();
+            Loaded += (_, _) => Dispatcher.BeginInvoke(() => { new ArtistDialog(this, model).ShowDialog(); model.PrepareShareFiles(); Update(); });
+        }
     }
 
     void OnModelChanged(Change c) { if ((c & (Change.Share | Change.Preferences)) != 0) Update(); }
@@ -224,8 +243,67 @@ public sealed class ShareDialog : Window
             var chosen = model.ChosenShareFiles();
             total.Text = (chosen.Count == 1 ? "1 file" : $"{chosen.Count} files") + ", " + Names.FileSize(chosen.Sum(x => x.Bytes)) + " in all.";
         }
+        var item = model.SelectedItem;
+        var signature = Signature.Make(p, all ? null : item?.Details);
+        sign.Visibility = signature != null ? Visibility.Visible : Visibility.Collapsed;
+        sign.IsChecked = model.SignShare;
+        profileButton.Content = p.ArtistName.Length > 0 ? "Edit Artist Profile…" : "Add Your Name…";
+        var lines = new List<string>();
+        if (all) lines.Add("Title: each page's name\nDescription: each page's description, media and date");
+        else if (item != null)
+        {
+            lines.Add("Title: " + item.Name);
+            if (item.Details.Caption() is { Length: > 0 } c) lines.Add("Description: " + c.Replace("\n\n", " "));
+        }
+        if (signature != null && model.SignShare) foreach (var (label, value) in signature.Lines()) lines.Add(label + ": " + value);
+        inFiles.Text = string.Join("\n", lines);
         folderNote.Text = model.DestinationNote;
         useDefault.Visibility = string.IsNullOrEmpty(p.SaveFolder) ? Visibility.Collapsed : Visibility.Visible;
         export.IsEnabled = !model.Exporting && (all ? model.Items.Count > 0 : model.SelectedItem != null);
+    }
+}
+
+/// The artist profile: set up once, then written into every picture shared or exported (user, Dec 19).
+public sealed class ArtistDialog : Window
+{
+    public ArtistDialog(Window owner, AppModel model)
+    {
+        Owner = owner;
+        Title = "Artist Profile";
+        Width = 440;
+        SizeToContent = SizeToContent.Height;
+        ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+        var p = model.Prefs;
+        bool firstTime = p.ArtistName.Length == 0;
+        TextBox Field(string value) => new() { Text = value, Padding = new Thickness(8, 5, 8, 6) };
+        var name = Field(p.ArtistName); var link = Field(p.ArtistLink); var email = Field(p.ArtistEmail);
+        var preview = Text("", 13);
+        preview.TextWrapping = TextWrapping.Wrap;
+        void Show()
+        {
+            var probe = new Preferences { ArtistName = name.Text, ArtistLink = link.Text, ArtistEmail = email.Text };
+            preview.Text = Signature.Make(probe, null) is { } s
+                ? string.Join("\n", s.Lines().Select(l => l.Label + ": " + l.Value))
+                : "Type your name to see what your pictures will say.";
+        }
+        name.TextChanged += (_, _) => Show(); link.TextChanged += (_, _) => Show(); email.TextChanged += (_, _) => Show();
+        Show();
+        var intro = Text("Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this computer only.", 13, true);
+        intro.TextWrapping = TextWrapping.Wrap;
+        var note = Text("The copyright year is the year a picture is shared. Turn off Sign These Pictures to leave it off one share. A piece someone else made can name its own artist under About the Piece.", 12, true);
+        note.TextWrapping = TextWrapping.Wrap;
+        var save = Btn("Save", () => { model.SaveArtist(name.Text, link.Text, email.Text); Close(); }, accent: true);
+        var cancel = Btn(firstTime ? "Not Now" : "Cancel", Close);
+        save.IsDefault = true; cancel.IsCancel = true; save.MinWidth = 110; cancel.MinWidth = 110;
+        var buttons = HStack(8, cancel, save);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var content = VStack(10, Text("Artist Profile", 20, false, FontWeights.SemiBold), intro,
+            Text("Name", 12, true), name, Text("Website or social", 12, true), link, Text("Email (optional)", 12, true), email,
+            Card(VStack(4, Text("Each picture you share will say", 12, true), preview)), note, buttons);
+        content.Margin = new Thickness(24);
+        Content = content;
+        Loaded += (_, _) => name.Focus();
     }
 }

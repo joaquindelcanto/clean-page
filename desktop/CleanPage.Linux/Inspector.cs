@@ -16,7 +16,7 @@ public sealed class Inspector
     readonly Box photoBox;
     readonly Adw.EntryRow nameRow = Adw.EntryRow.New();
     // details: date or year made, media (typed, or picked from media used before), description, notes
-    readonly Adw.EntryRow dateRow = Adw.EntryRow.New(), mediaRow = Adw.EntryRow.New();
+    readonly Adw.EntryRow dateRow = Adw.EntryRow.New(), mediaRow = Adw.EntryRow.New(), artistRow = Adw.EntryRow.New();
     readonly MenuButton mediaPick = MenuButton.New();
     readonly Popover mediaPopover = Popover.New();
     readonly TextView aboutView = TextView.New(), notesView = TextView.New();
@@ -65,6 +65,10 @@ public sealed class Inspector
         aboutGroup.Add(dateRow);
         aboutGroup.Add(mediaRow);
         aboutGroup.Add(TextArea("Description", aboutView, t => Model.UpdateDetails(d => d with { About = t })));
+        artistRow.SetTitle("Artist (leave empty if it's yours)");
+        artistRow.TooltipText = "For someone else's piece, their name goes on the pictures instead of yours.";
+        artistRow.OnChanged += (_, _) => { if (!syncing) Model.UpdateDetails(d => d with { Artist = artistRow.GetText() }); };
+        aboutGroup.Add(artistRow);
         aboutGroup.Add(TextArea("Notes", notesView, t => Model.UpdateDetails(d => d with { Notes = t })));
 
         // Framing
@@ -260,6 +264,7 @@ public sealed class Inspector
                 if (nameRow.GetText() != item.Name) nameRow.SetText(item.Name);
                 var d = item.Details;
                 if (dateRow.GetText() != d.DateMade) dateRow.SetText(d.DateMade);
+                if (artistRow.GetText() != d.Artist) artistRow.SetText(d.Artist);
                 if (mediaRow.GetText() != d.Media) mediaRow.SetText(d.Media);
                 if ((aboutView.GetBuffer().Text ?? "") != d.About) aboutView.GetBuffer().Text = d.About;
                 if ((notesView.GetBuffer().Text ?? "") != d.Notes) notesView.GetBuffer().Text = d.Notes;

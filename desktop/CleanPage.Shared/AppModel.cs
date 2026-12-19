@@ -713,6 +713,7 @@ public sealed class AppModel
     {
         var targets = all ? Items.ToList() : (SelectedItem is { } sel ? new List<PhotoItem> { sel } : new());
         if (targets.Count == 0 || Exporting) return;
+        bool sign = SignShare;
         Exporting = true;
         Message = "Exporting…";
         Notify(Change.Exporting | Change.Message);
@@ -741,7 +742,7 @@ public sealed class AppModel
                     s ??= PageSession.Open(Codec, job.Path, job.Quad, job.Rotation);
                     if (s != null && Engine.Export(Codec, s, job.Settings, job.Path, name, folder, instagram, png,
                                                    wantPrint && job.Settings.PrintSpec.IsValid ? job.Settings.PrintSpec : null, wantPDF, original,
-                                                   job.Details, job.Name) is { } files)
+                                                   job.Details, job.Name, sign ? Signature.Make(Prefs, job.Details) : null) is { } files)
                     {
                         ok = true;
                         lastFolder = System.IO.Path.GetDirectoryName(files[0]);
@@ -773,6 +774,15 @@ public sealed class AppModel
     /// Every kind of picture the Share / Export window offers for the selected page, made when it opens so each
     /// one's size can be shown. Null while they're being made.
     public ShareFiles? Prepared { get; private set; }
+    /// Sign this share or export with the artist profile; set on again each time the window opens.
+    public bool SignShare = true;
+
+    public void SaveArtist(string name, string link, string email)
+    {
+        Prefs.ArtistName = name.Trim(); Prefs.ArtistLink = link.Trim(); Prefs.ArtistEmail = email.Trim();
+        SavePrefs();
+        Notify(Change.Preferences);
+    }
     int shareTicket;
 
     public void PrepareShareFiles()
@@ -783,6 +793,7 @@ public sealed class AppModel
         int ticket = ++shareTicket;
         var current = sessionItem == item.Id ? Session : null;
         var job = (item.Path, item.Quad, item.Rotation, item.Settings, item.Name, item.Details);
+        var signature = SignShare ? Signature.Make(Prefs, item.Details) : null;
         string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Clean Page Share");
         work.Add(() =>
         {
@@ -796,7 +807,7 @@ public sealed class AppModel
                 s ??= PageSession.Open(Codec, job.Path, job.Quad, job.Rotation);
                 var spec = job.Settings.PrintSpec;
                 if (s != null && Engine.Export(Codec, s, job.Settings, job.Path, job.Name, folder, true, true,
-                                               spec.IsValid ? spec : null, spec.IsValid, true, job.Details, job.Name) is { } files)
+                                               spec.IsValid ? spec : null, spec.IsValid, true, job.Details, job.Name, signature) is { } files)
                 {
                     for (int i = 0; i < files.Count; i++)
                     {
