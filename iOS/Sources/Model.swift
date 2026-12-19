@@ -251,6 +251,12 @@ final class AppModel: ObservableObject {
             self.selection = id
             switch d.string(forKey: "CPScreen") ?? "" {
             case "share": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showShare = true }
+            case "signed":
+                // a made-up artist, so the share screen shows what goes into the files (never the owner's details:
+                // the build logs are public)
+                ArtistProfile.current = ArtistProfile(name: "Sam Rivera", link: "instagram.com/samdraws", email: "")
+                ArtistProfile.asked = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showShare = true }
             case "corners": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showCorners = true }
             case "edit": self.editing = true
             case "print": self.requestedTool = .print
