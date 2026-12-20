@@ -553,17 +553,7 @@ struct BookTransferAlerts: ViewModifier {
                     if let undo { Button("Undo") { model.undoImport(undo) } }
                 }
             } message: { alert in
-                switch alert {
-                case .isThisYou(let imp):
-                    let who: String = imp.manifest.from.name.isEmpty ? "another Clean Page" : imp.manifest.from.name + "'s Clean Page"
-                    Text("“" + imp.title + "” came from " + who + ", with the original photos. Is it you, on another "
-                         + (imp.manifest.device ?? "device") + "? Your own books stay editable; someone else's go to Books Shared With You.")
-                case .conflict(let imp):
-                    Text("“" + imp.title + "” was changed on this " + (UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
-                         + " and on the " + (imp.manifest.device ?? "other device") + " since it was last sent.")
-                case .done(_, let message, _):
-                    Text(message)
-                }
+                Text(messageText(alert))
             }
             .overlay {
                 if active, let busy = model.bookBusy {
@@ -572,6 +562,27 @@ struct BookTransferAlerts: ViewModifier {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
+    }
+
+    private func messageText(_ alert: BookAlert) -> String {
+        switch alert {
+        case .isThisYou(let imp):
+            let name: String = imp.manifest.from.name
+            let who: String = name.isEmpty ? "another Clean Page" : name + "'s Clean Page"
+            let device: String = imp.manifest.device ?? "device"
+            var t: String = "“" + imp.title + "” came from " + who
+            t += ", with the original photos. Is it you, on another " + device + "? "
+            t += "Your own books stay editable; someone else's go to Books Shared With You."
+            return t
+        case .conflict(let imp):
+            let here: String = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+            let there: String = imp.manifest.device ?? "other device"
+            var t: String = "“" + imp.title + "” was changed on this " + here
+            t += " and on the " + there + " since it was last sent."
+            return t
+        case .done(_, let message, _):
+            return message
+        }
     }
 
     private var alertTitle: String {

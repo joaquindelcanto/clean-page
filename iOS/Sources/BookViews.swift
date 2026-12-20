@@ -199,19 +199,7 @@ struct BookScreen: View {
                            onClose: { close() }, onArrange: { showArrange = true },
                            onSettings: { showSettings = true }, onShow: { showing = true },
                            onSend: { askSend = true }, onCopy: { makeCopy(id) }, onRemove: { askRemove = true })
-                    .confirmationDialog("Send “" + (book.title.isEmpty ? "Untitled" : book.title) + "”", isPresented: $askSend,
-                                        titleVisibility: .visible) {
-                        Button("To My Other Devices") { model.sendBook(id, forOthers: false) }
-                        Button("To Someone Else") { model.sendBook(id, forOthers: true) }
-                    } message: {
-                        Text("To your other devices, the book keeps the original photos and edits, so its pages stay editable there. To someone else, it holds only the finished pictures, signed with the artist's name. Your notes stay here.")
-                    }
-                    .confirmationDialog("Remove “" + book.title + "”?", isPresented: $askRemove, titleVisibility: .visible) {
-                        Button("Remove Book", role: .destructive) { model.deleteBook(id); close() }
-                    } message: {
-                        Text("It goes from this " + (UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
-                             + ". " + (book.from?.name ?? "The sender") + " can send it again.")
-                    }
+                    .modifier(SendAndRemoveDialogs(book: book, askSend: $askSend, askRemove: $askRemove, onRemoved: { close() }))
                     .background {
                         Color.clear.fullScreenCover(isPresented: $showArrange) {
                             ArrangeBookView(bookID: id).environmentObject(model)
@@ -267,6 +255,39 @@ struct BookScreen: View {
         index = 0
         model.openBook = copy
         model.bookAlert = .done(title: "Copy Made", message: "The copy is in Your Books. Rearrange it, retitle it or add your own pages; the original stays as it was sent.", undo: nil)
+    }
+}
+
+/// Send (to your other devices or to someone else) and, for someone's shared book, Remove.
+private struct SendAndRemoveDialogs: ViewModifier {
+    @EnvironmentObject var model: AppModel
+    let book: BookRecord
+    @Binding var askSend: Bool
+    @Binding var askRemove: Bool
+    let onRemoved: () -> Void
+
+    private var title: String { book.title.isEmpty ? "Untitled" : book.title }
+
+    private var removeMessage: String {
+        let here: String = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        let sender: String = book.from?.name ?? ""
+        return "It goes from this " + here + ". " + (sender.isEmpty ? "The sender" : sender) + " can send it again."
+    }
+
+    func body(content: Content) -> some View {
+        let id: UUID = book.id
+        content
+            .confirmationDialog("Send “" + title + "”", isPresented: $askSend, titleVisibility: .visible) {
+                Button("To My Other Devices") { model.sendBook(id, forOthers: false) }
+                Button("To Someone Else") { model.sendBook(id, forOthers: true) }
+            } message: {
+                Text("To your other devices, the book keeps the original photos and edits, so its pages stay editable there. To someone else, it holds only the finished pictures, signed with the artist's name. Your notes stay here.")
+            }
+            .confirmationDialog("Remove “" + title + "”?", isPresented: $askRemove, titleVisibility: .visible) {
+                Button("Remove Book", role: .destructive) { model.deleteBook(id); onRemoved() }
+            } message: {
+                Text(removeMessage)
+            }
     }
 }
 
@@ -451,14 +472,21 @@ private struct BookReader: View {
             } else {
                 Text(pages.isEmpty ? "No pages yet" : "Cover")
                     .font(.system(.title3, design: .serif)).lineLimit(1)
-                Text(pages.isEmpty ? (book.isShared ? "No pages" : "Add pages from All Pages, in any order.")
-                     : (book.from.map { "From " + ($0.name.isEmpty ? "someone" : $0.name) + " · " } ?? "")
-                       + (pages.count == 1 ? "1 page" : String(pages.count) + " pages") + " · swipe to open")
+                Text(coverLine(pages.count))
                     .font(.footnote).foregroundStyle(BookTheme.secondary)
             }
         }
         .padding(.horizontal, 24)
         .frame(minHeight: 50)
+    }
+
+    /// Under the cover: who it's from (a shared book), how many pages, and how to open it.
+    private func coverLine(_ count: Int) -> String {
+        if count == 0 { return book.isShared ? "No pages" : "Add pages from All Pages, in any order." }
+        let pages: String = count == 1 ? "1 page" : String(count) + " pages"
+        guard let from = book.from else { return pages + " · swipe to open" }
+        let who: String = from.name.isEmpty ? "someone" : from.name
+        return "From " + who + " · " + pages + " · swipe to open"
     }
 
     private func dots(count: Int, current: Int) -> some View {
