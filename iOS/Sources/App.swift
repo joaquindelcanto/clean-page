@@ -12,6 +12,7 @@ struct CleanPageApp: App {
             RootView()
                 .environmentObject(model)
                 .tint(Theme.accent)
+                .onOpenURL { url in model.openBookFile(url) }      // a book file from AirDrop, Messages, Mail or Files
         }
     }
 }
@@ -68,6 +69,7 @@ struct RootView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
+        .modifier(BookTransferAlerts(active: model.openBook == nil))
         .sheet(isPresented: $model.showGuide) {
             NavigationStack {
                 WelcomeView(inSheet: true)
@@ -94,7 +96,7 @@ struct PhoneRootView: View {
     var body: some View {
         ZStack {
             NavigationStack {
-                if model.items.isEmpty { WelcomeView(inSheet: false) } else { ProjectsView() }
+                if model.items.isEmpty && model.books.isEmpty { WelcomeView(inSheet: false) } else { ProjectsView() }
             }
             if model.pageShown != nil {
                 PageLayer(animator: model.pageAnimator)

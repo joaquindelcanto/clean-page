@@ -16,8 +16,14 @@ final class PhotoItem: ObservableObject, Identifiable {
     var quad: [CGPoint]? { didSet { changed() } }                   // nil = find the page automatically
     @Published var thumbnail: UIImage?
     var onChange: (() -> Void)?
+    // A finished picture that came in someone's book (BookTransfer.swift): kept in its own folder, shown as it is,
+    // never in All Pages.
+    let receivedFolder: URL?
+    let receivedInfo: ReceivedStore.Info?
 
-    init(record r: ProjectRecord) {
+    init(record r: ProjectRecord, receivedFolder: URL? = nil, receivedInfo: ReceivedStore.Info? = nil) {
+        self.receivedFolder = receivedFolder
+        self.receivedInfo = receivedInfo
         id = r.id
         created = r.created
         originalFileName = r.originalFileName ?? "original.jpg"
@@ -28,7 +34,8 @@ final class PhotoItem: ObservableObject, Identifiable {
         settings = r.settings
     }
 
-    var folder: URL { ProjectStore.shared.folder(for: id) }
+    var folder: URL { receivedFolder ?? ProjectStore.shared.folder(for: id) }
+    var isReceived: Bool { receivedFolder != nil }
     var url: URL { folder.appendingPathComponent(originalFileName) }
     var thumbURL: URL { folder.appendingPathComponent("thumbnail.jpg") }
     var standInURL: URL { folder.appendingPathComponent("preview.jpg") }   // sharper stand-in shown while a page opens
@@ -153,6 +160,9 @@ final class AppModel: ObservableObject {
     // Books (BookModel.swift, BookViews.swift)
     @Published var books: [BookRecord] = [] { didSet { if books != oldValue { BookStore.shared.save(books) } } }
     @Published var openBook: UUID?                   // the book on screen (iPhone)
+    @Published var received: [UUID: PhotoItem] = [:] // finished pictures from other people's books, by page ID
+    @Published var bookAlert: BookAlert?             // questions and results when a book file is opened
+    @Published var bookBusy: String?                 // "Making the book file…" while it works
     var bookToSetUp: UUID?
     var bookStartScreen: String?                     // screenshots only: which of the book's screens to show                           // a new book: its cover and title are asked for when it opens
     let bookPictures = BookPictures()
@@ -198,6 +208,7 @@ final class AppModel: ObservableObject {
         autoCapture = flag("autoCapture", true)
         loadSavedProjects()
         books = BookStore.shared.load()
+        loadReceived()
         openForScreenshots()
     }
 
@@ -240,6 +251,7 @@ final class AppModel: ObservableObject {
                 var a = BookRecord(); a.title = "Spring Studies"; a.subtitle = "Drawings from the garden"; a.pages = ids
                 var b = BookRecord(); b.title = "Portfolio 2026"; b.cloth = .oxblood; b.pages = Array(ids.prefix(1)); b.layout = .bookPage
                 self.books = [a, b]
+                if self.bookFileTest(screen, a: a, b: b) { return }
                 guard screen != "home" else { return }
                 self.bookStartScreen = screen
                 self.openBook = a.id
@@ -285,7 +297,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Save a project shortly after it changes (several quick changes are saved once).
-    private func watch(_ item: PhotoItem) {
+    func watch(_ item: PhotoItem) {
         item.onChange = { [weak self, weak item] in
             guard let self = self, let item = item else { return }
             self.pendingSaves[item.id]?.cancel()
@@ -298,7 +310,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func loadThumbnail(_ item: PhotoItem) {
+    func loadThumbnail(_ item: PhotoItem) {
         let thumb = item.thumbURL, url = item.url
         thumbs.async {
             var image = UIImage(contentsOfFile: thumb.path)

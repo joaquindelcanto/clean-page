@@ -108,28 +108,12 @@ struct BooksSection: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 3)
 
     var body: some View {
+        let shared: [BookRecord] = model.sharedBooks
+        let yours: [BookRecord] = model.yourBooks
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Books").font(.largeTitle.bold())
-                Text(String(model.books.count)).font(.title2).foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+            header(shared.isEmpty ? "Books" : "Your Books", yours.count)
             LazyVGrid(columns: columns, spacing: 16) {
-                ForEach(model.books) { book in
-                    Button {
-                        model.openBook = book.id
-                    } label: {
-                        VStack(spacing: 5) {
-                            BookCoverView(book: book)
-                                .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
-                            Text(pageCount(book)).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(pageCount(book))
-                }
+                ForEach(yours) { book in cover(book) }
                 Button {
                     let id = model.newBook()
                     model.bookToSetUp = id
@@ -148,12 +132,46 @@ struct BooksSection: View {
                 }
                 .buttonStyle(.plain)
             }
+            if !shared.isEmpty {
+                // books other people sent: view-only (Make a Copy to change one)
+                header("Shared With You", shared.count).padding(.top, 10)
+                LazyVGrid(columns: columns, spacing: 16) {
+                    ForEach(shared) { book in cover(book) }
+                }
+            }
         }
     }
 
-    private func pageCount(_ b: BookRecord) -> String {
+    private func header(_ title: String, _ count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(title).font(.largeTitle.bold())
+            Text(String(count)).font(.title2).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func cover(_ book: BookRecord) -> some View {
+        Button {
+            model.openBook = book.id
+        } label: {
+            VStack(spacing: 5) {
+                BookCoverView(book: book)
+                    .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
+                Text(caption(book)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(caption(book))
+    }
+
+    private func caption(_ b: BookRecord) -> String {
         let n = model.pageItems(of: b).count
-        return n == 1 ? "1 page" : String(n) + " pages"
+        let pages: String = n == 1 ? "1 page" : String(n) + " pages"
+        guard let from = b.from, !from.name.isEmpty else { return pages }
+        return from.name
     }
 }
 
@@ -171,13 +189,29 @@ struct BookScreen: View {
     @State private var showArrange = false
     @State private var showSettings = false
     @State private var showing = false        // Show mode
+    @State private var askSend = false        // To My Other Devices / To Someone Else
+    @State private var askRemove = false      // removing someone's shared book
 
     var body: some View {
         Group {
             if let id = model.openBook, let book = model.book(id) {
                 BookReader(bookID: id, book: book, show: false, index: $index,
                            onClose: { close() }, onArrange: { showArrange = true },
-                           onSettings: { showSettings = true }, onShow: { showing = true })
+                           onSettings: { showSettings = true }, onShow: { showing = true },
+                           onSend: { askSend = true }, onCopy: { makeCopy(id) }, onRemove: { askRemove = true })
+                    .confirmationDialog("Send “" + (book.title.isEmpty ? "Untitled" : book.title) + "”", isPresented: $askSend,
+                                        titleVisibility: .visible) {
+                        Button("To My Other Devices") { model.sendBook(id, forOthers: false) }
+                        Button("To Someone Else") { model.sendBook(id, forOthers: true) }
+                    } message: {
+                        Text("To your other devices, the book keeps the original photos and edits, so its pages stay editable there. To someone else, it holds only the finished pictures, signed with the artist's name. Your notes stay here.")
+                    }
+                    .confirmationDialog("Remove “" + book.title + "”?", isPresented: $askRemove, titleVisibility: .visible) {
+                        Button("Remove Book", role: .destructive) { model.deleteBook(id); close() }
+                    } message: {
+                        Text("It goes from this " + (UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+                             + ". " + (book.from?.name ?? "The sender") + " can send it again.")
+                    }
                     .background {
                         Color.clear.fullScreenCover(isPresented: $showArrange) {
                             ArrangeBookView(bookID: id).environmentObject(model)
@@ -216,6 +250,7 @@ struct BookScreen: View {
                 BookTheme.backdrop.ignoresSafeArea()
             }
         }
+        .modifier(BookTransferAlerts(active: true))
         .onAppear { OrientationLock.allowLandscape(true) }
         .onDisappear { OrientationLock.allowLandscape(false) }
     }
@@ -223,6 +258,15 @@ struct BookScreen: View {
     private func close() {
         BookFeel.shared.play(.close)
         model.openBook = nil
+    }
+
+    /// Someone's shared book, copied into Your Books to make a version of your own.
+    private func makeCopy(_ id: UUID) {
+        guard let copy = model.copyBook(id) else { return }
+        BookFeel.shared.play(.snap)
+        index = 0
+        model.openBook = copy
+        model.bookAlert = .done(title: "Copy Made", message: "The copy is in Your Books. Rearrange it, retitle it or add your own pages; the original stays as it was sent.", undo: nil)
     }
 }
 
@@ -241,7 +285,7 @@ struct ShowBookView: View {
     var body: some View {
         if let book = model.book(bookID) {
             BookReader(bookID: bookID, book: book, show: true, index: $index, onClose: { dismiss() },
-                       onArrange: {}, onSettings: {}, onShow: {})
+                       onArrange: {}, onSettings: {}, onShow: {}, onSend: {}, onCopy: {}, onRemove: {})
         }
     }
 }
@@ -257,6 +301,9 @@ private struct BookReader: View {
     let onArrange: () -> Void
     let onSettings: () -> Void
     let onShow: () -> Void
+    let onSend: () -> Void
+    let onCopy: () -> Void
+    let onRemove: () -> Void
 
     var body: some View {
         GeometryReader { geo in
@@ -293,7 +340,7 @@ private struct BookReader: View {
                 .id(book.leafAspect)
             Spacer(minLength: 8)
             caption(leaves: leaves, current: current, pages: pages)
-            if pages.isEmpty && !show {
+            if pages.isEmpty && !show && !book.isShared {
                 Button(action: onArrange) {
                     Label("Add Pages", systemImage: "plus")
                         .font(.headline)
@@ -353,7 +400,17 @@ private struct BookReader: View {
                 .background(BookTheme.chip, in: Capsule())
             }
             Spacer()
-            if !show {
+            if !show && book.isShared {
+                Button("Make a Copy", action: onCopy)
+                    .padding(.horizontal, 14).frame(height: 40)
+                    .background(BookTheme.chip, in: Capsule())
+            } else if !show {
+                Button(action: onSend) {
+                    Image(systemName: "square.and.arrow.up").fontWeight(.semibold)
+                        .frame(width: 40, height: 40)
+                        .background(BookTheme.chip, in: Circle())
+                }
+                .accessibilityLabel("Send Book")
                 Button("Arrange", action: onArrange)
                     .padding(.horizontal, 16).frame(height: 40)
                     .background(BookTheme.chip, in: Capsule())
@@ -368,7 +425,7 @@ private struct BookReader: View {
                         Text(book.subtitle).font(.caption).foregroundStyle(BookTheme.secondary).lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 110)
+                .padding(.horizontal, book.isShared ? 130 : 150)
             }
         }
         .padding(.horizontal, 12)
@@ -394,7 +451,9 @@ private struct BookReader: View {
             } else {
                 Text(pages.isEmpty ? "No pages yet" : "Cover")
                     .font(.system(.title3, design: .serif)).lineLimit(1)
-                Text(pages.isEmpty ? "Add pages from All Pages, in any order." : (pages.count == 1 ? "1 page" : String(pages.count) + " pages") + " · swipe to open")
+                Text(pages.isEmpty ? (book.isShared ? "No pages" : "Add pages from All Pages, in any order.")
+                     : (book.from.map { "From " + ($0.name.isEmpty ? "someone" : $0.name) + " · " } ?? "")
+                       + (pages.count == 1 ? "1 page" : String(pages.count) + " pages") + " · swipe to open")
                     .font(.footnote).foregroundStyle(BookTheme.secondary)
             }
         }
@@ -416,8 +475,14 @@ private struct BookReader: View {
     private var tools: some View {
         HStack {
             toolButton("Show", "rectangle.on.rectangle", action: onShow)
-            toolButton("Cover & Pages", "book.closed", action: onSettings)
-            toolButton("Arrange", "square.grid.2x2", action: onArrange)
+            if book.isShared {
+                toolButton("Make a Copy", "plus.square.on.square", action: onCopy)
+                toolButton("Remove", "trash", action: onRemove)
+            } else {
+                toolButton("Cover & Pages", "book.closed", action: onSettings)
+                toolButton("Arrange", "square.grid.2x2", action: onArrange)
+                toolButton("Send", "square.and.arrow.up", action: onSend)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

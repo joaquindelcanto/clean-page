@@ -51,6 +51,25 @@ targets:
         NSCameraUsageDescription: Clean Page uses the camera to photograph your drawings.
         NSPhotoLibraryAddUsageDescription: Clean Page saves your cleaned pictures to Photos when you ask it to.
         UILaunchScreen: {}
+        # Book files (.cleanbook, Dec 20): Clean Page opens them from AirDrop, Messages, Mail and Files.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Clean Page Book
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - app.cleanpage.book
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.cleanpage.book
+            UTTypeDescription: Clean Page Book
+            UTTypeConformsTo:
+              - public.data
+              - public.content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - cleanbook
+              public.mime-type:
+                - application/x-cleanpage-book
+        LSSupportsOpeningDocumentsInPlace: false
         UIApplicationSupportsIndirectInputEvents: true
         # Landscape only inside a book (a two-page spread); everywhere else stays upright (OrientationLock).
         UISupportedInterfaceOrientations:

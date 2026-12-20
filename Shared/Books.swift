@@ -52,8 +52,14 @@ struct BookRecord: Codable, Identifiable, Equatable {
     var pageHeight = 10.0
     var margin = 0.75
     var created = Date()
+    // Moving books between devices (Dec 20, BookFile.swift):
+    var from: BookSender?               // set for a book someone else shared: view-only, in Books Shared With You
+    var exchanged: String?              // the version last sent to or received from another device
 
     init() {}
+
+    /// Someone else's book: it can be read and shown, copied, or removed, not changed.
+    var isShared: Bool { from != nil }
 
     // Unknown or missing keys fall back to the defaults, so older or newer files still open.
     init(from decoder: Decoder) throws {
@@ -69,6 +75,8 @@ struct BookRecord: Codable, Identifiable, Equatable {
         pageHeight = try c.decodeIfPresent(Double.self, forKey: .pageHeight) ?? 10
         margin = try c.decodeIfPresent(Double.self, forKey: .margin) ?? 0.75
         created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
+        from = try? c.decodeIfPresent(BookSender.self, forKey: .from)
+        exchanged = try? c.decodeIfPresent(String.self, forKey: .exchanged)
     }
 
     /// The page shown on the cover.

@@ -27,6 +27,7 @@ extension AppModel {
 
     func deleteBook(_ id: UUID) {
         books.removeAll { $0.id == id }
+        cleanUpReceived()
     }
 
     /// Puts pages into a book (at the end, or at `index`), skipping any already in it.
@@ -40,6 +41,7 @@ extension AppModel {
 
     func takeOut(_ id: UUID, from book: UUID) {
         updateBook(book) { $0.pages.removeAll { $0 == id } }
+        cleanUpReceived()
     }
 
     func movePage(_ id: UUID, in book: UUID, to index: Int) {
@@ -53,7 +55,7 @@ extension AppModel {
     /// The books a page is in.
     func booksHolding(_ id: UUID) -> [BookRecord] { books.filter { $0.pages.contains(id) } }
 
-    func pageItem(_ id: UUID) -> PhotoItem? { items.first { $0.id == id } }
+    func pageItem(_ id: UUID) -> PhotoItem? { items.first { $0.id == id } ?? received[id] }
 
     /// A book's pages that still exist, in order.
     func pageItems(of book: BookRecord) -> [PhotoItem] { book.pages.compactMap { pageItem($0) } }
@@ -70,16 +72,18 @@ final class BookPictures: ObservableObject {
 
     /// The picture for a page in a layout, or nil while it's being made (it is started here).
     func picture(_ item: PhotoItem, print: Bool) -> UIImage? {
-        let usePrint = print && item.settings.printSpec.isValid
+        let usePrint = print && item.settings.printSpec.isValid && !item.isReceived
         let key = Self.key(item, print: usePrint)
         if let image = memory[key] { return image }
         if !pending.contains(key) {
             pending.insert(key)
             let file = item.folder.appendingPathComponent("book-" + key.split(separator: "-").suffix(2).joined(separator: "-") + ".jpg")
-            let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings
+            let url = item.url, quad = item.quad, rotation = item.rotation, settings = item.settings, isReceived = item.isReceived
             queue.async { [weak self] in
                 var image: UIImage? = UIImage(contentsOfFile: file.path)?.preparingForDisplay()
-                if image == nil, let s = PageSession(url: url, quad: quad, rotation: rotation) {
+                if image == nil, isReceived, let cg = Engine.thumbnail(url, size: 2400) {
+                    image = UIImage(cgImage: cg)        // a finished picture from someone's book: shown as it is
+                } else if image == nil, let s = PageSession(url: url, quad: quad, rotation: rotation) {
                     let kind: OutputKind = usePrint ? .print(settings.printSpec) : .main
                     if let buffer = Engine.render(s, settings: settings, full: false, output: kind), let cg = buffer.cgImage() {
                         _ = Engine.write(cg, to: file, type: .jpeg, quality: 0.85)
@@ -95,6 +99,13 @@ final class BookPictures: ObservableObject {
             }
         }
         return nil
+    }
+
+    /// Forgets a page's pictures in memory (its photo was replaced).
+    func forget(_ id: UUID) {
+        let prefix = id.uuidString
+        for k in memory.keys where k.hasPrefix(prefix) { memory[k] = nil }
+        order.removeAll { $0.hasPrefix(prefix) }
     }
 
     private func keep(_ image: UIImage, _ key: String) {
