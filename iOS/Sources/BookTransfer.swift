@@ -576,9 +576,10 @@ struct BookTransferAlerts: ViewModifier {
             return t
         case .conflict(let imp):
             let here: String = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-            let there: String = imp.manifest.device ?? "other device"
+            let device: String = imp.manifest.device ?? "device"
+            let there: String = device == here ? "other " + device : device
             var t: String = "“" + imp.title + "” was changed on this " + here
-            t += " and on the " + there + " since it was last sent."
+            t += " and on the " + there + " since it was last sent.""
             return t
         case .done(_, let message, _):
             return message
