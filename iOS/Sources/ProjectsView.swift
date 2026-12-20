@@ -77,8 +77,7 @@ struct ProjectsView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { model.showArtistProfile = true } label: { Image(systemName: "signature") }
-                    .accessibilityLabel("Artist profile")
+                ArtistProfileButton()
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { model.showGuide = true } label: { Image(systemName: "questionmark.circle") }

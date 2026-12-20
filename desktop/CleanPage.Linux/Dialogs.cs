@@ -261,6 +261,21 @@ public sealed class ShareDialog
             model.SavePrefs();
             new ArtistDialog(win.Window, model, () => { model.PrepareShareFiles(); Update(); });
         }
+        else if (model.ArtistDueForCheck)                                       // once a year: is it still right?
+        {
+            var check = Adw.AlertDialog.New("Is your artist profile still right?",
+                model.ArtistSummary + "\n\nIt goes into every picture you share or export.");
+            check.AddResponse("update", "Update…");
+            check.AddResponse("right", "Still Right");
+            check.SetDefaultResponse("right");
+            check.SetCloseResponse("right");
+            check.OnResponse += (_, a) =>
+            {
+                if (a.Response == "update") new ArtistDialog(win.Window, model, () => { model.PrepareShareFiles(); Update(); });
+                else model.ConfirmArtist();
+            };
+            check.Present(win.Window);
+        }
     }
 
     void OnModelChanged(Change c) { if ((c & (Change.Share | Change.Preferences)) != 0) Update(); }
@@ -340,13 +355,14 @@ public sealed class ArtistDialog
         dialog.SetTitle("Artist Profile");
         dialog.SetContentWidth(440);
         var p = model.Prefs;
-        bool firstTime = p.ArtistName.Length == 0;
+        bool firstTime = p.ArtistName.Length == 0, yearly = model.ArtistDueForCheck;
         Adw.EntryRow Field(string title, string value) { var r = Adw.EntryRow.New(); r.SetTitle(title); r.SetText(value); return r; }
         var name = Field("Name", p.ArtistName);
         var link = Field("Website or social", p.ArtistLink);
         var email = Field("Email (optional)", p.ArtistEmail);
         var group = Adw.PreferencesGroup.New();
-        group.SetDescription("Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this computer only.");
+        group.SetDescription((yearly ? "It's been a year. Check these are still right, then Save.\n\n" : "") +
+                             "Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this computer only.");
         group.Add(name); group.Add(link); group.Add(email);
         var preview = Text("");
         preview.Wrap = true;

@@ -6,10 +6,17 @@ struct ArtistProfileView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var profile = ArtistProfile.current
     private let firstTime = !ArtistProfile.current.isSet
+    private let yearlyCheck = ArtistProfile.dueForCheck
 
     var body: some View {
         NavigationStack {
             Form {
+                if yearlyCheck {
+                    Section {
+                        Label("It's been a year. Check these are still right, then tap Done.", systemImage: "calendar.badge.clock")
+                            .foregroundStyle(.orange)
+                    }
+                }
                 Section {
                     TextField("Your name, as you sign your work", text: $profile.name)
                         .textContentType(.name)
@@ -58,5 +65,34 @@ struct ArtistProfileView: View {
                 }
             }
         }
+    }
+}
+
+/// The toolbar button that opens the artist profile. A dot shows while it isn't set up, or once a year when it is
+/// time to check it is still right (user, Dec 20).
+struct ArtistProfileButton: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.scenePhase) private var phase
+    @State private var attention = ArtistProfile.needsAttention
+
+    var body: some View {
+        Button { model.showArtistProfile = true } label: {
+            Image(systemName: "signature")
+                .overlay(alignment: .topTrailing) {
+                    if attention {
+                        Circle()
+                            .fill(.orange)
+                            .frame(width: 9, height: 9)
+                            .offset(x: 4, y: -3)
+                    }
+                }
+        }
+        .accessibilityLabel(attention ? (ArtistProfile.current.isSet ? "Artist profile, time to check it" : "Artist profile, not set up")
+                                      : "Artist profile")
+        .onReceive(NotificationCenter.default.publisher(for: ArtistProfile.changed)) { _ in
+            attention = ArtistProfile.needsAttention
+        }
+        .onChange(of: phase) { _, now in if now == .active { attention = ArtistProfile.needsAttention } }
+        .onChange(of: model.showArtistProfile) { _, _ in attention = ArtistProfile.needsAttention }
     }
 }

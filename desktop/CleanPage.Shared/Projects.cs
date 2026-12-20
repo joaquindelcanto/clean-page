@@ -255,6 +255,7 @@ public sealed class Preferences
     public string? SkippedVersion;          // "don't remind me" for this update
     public string ArtistName = "", ArtistLink = "", ArtistEmail = "";   // the artist profile, written into shared pictures
     public bool ArtistAsked;                // asked once, at the first share, to set it up
+    public DateTime? ArtistConfirmed;       // last saved or confirmed; asked again once a year (Dec 20)
 
     static string FilePath => Path.Combine(ProjectStore.DataRoot, "preferences.json");
 
@@ -277,6 +278,8 @@ public sealed class Preferences
                 p.ArtistLink = o["artistLink"]?.GetValue<string>() ?? "";
                 p.ArtistEmail = o["artistEmail"]?.GetValue<string>() ?? "";
                 p.ArtistAsked = o["artistAsked"]?.GetValue<bool>() ?? false;
+                if (o["artistConfirmed"]?.GetValue<string>() is { } when &&
+                    DateTime.TryParse(when, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d)) p.ArtistConfirmed = d;
             }
         }
         catch { }
@@ -296,6 +299,7 @@ public sealed class Preferences
         if (ArtistLink.Length > 0) o["artistLink"] = ArtistLink;
         if (ArtistEmail.Length > 0) o["artistEmail"] = ArtistEmail;
         if (ArtistAsked) o["artistAsked"] = true;
+        if (ArtistConfirmed is { } c) o["artistConfirmed"] = c.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
         try
         {
             Directory.CreateDirectory(ProjectStore.DataRoot);

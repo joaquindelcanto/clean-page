@@ -122,6 +122,7 @@ public sealed class MainWindow
     Label printLabel = null!;
     Button zoomButton = null!;
     Button rotateButton = null!, shareButton = null!;
+    readonly List<System.Action> artistDots = new();      // each artist profile button's reminder dot
     bool namingShown;
     bool updatingList;
 
@@ -229,6 +230,7 @@ public sealed class MainWindow
         header.SetTitleWidget(viewBar);
 
         header.PackEnd(MainMenuButton());
+        header.PackEnd(ArtistButton());
         rotateButton = IconBtn("object-rotate-left-symbolic", "Rotate the photo a quarter turn counter-clockwise (Ctrl+R)", () => Model.RotateSelected());
         header.PackEnd(rotateButton);
         // Share / Export, with the share symbol
@@ -344,6 +346,7 @@ public sealed class MainWindow
         var header = Adw.HeaderBar.New();
         header.PackStart(IconBtn("list-add-symbolic", "Add photos (Ctrl+O)", ChoosePhotos));
         header.PackEnd(MainMenuButton());
+        header.PackEnd(ArtistButton());
         var view = Adw.ToolbarView.New();
         view.AddTopBar(header);
         view.SetContent(new Welcome(this, false).Widget);
@@ -428,8 +431,37 @@ public sealed class MainWindow
 
     // MARK: reacting to the model
 
+    /// The artist profile button. A dot shows while it isn't set up, or once a year when it is time to check it is
+    /// still right (user, Dec 20).
+    Widget ArtistButton()
+    {
+        var b = Button.NewFromIconName("avatar-default-symbolic");
+        b.OnClicked += (_, _) => new ArtistDialog(Window, Model, null);
+        var dot = Label.New("●");
+        dot.AddCssClass("warning");
+        dot.AddCssClass("caption");
+        dot.Halign = Align.End;
+        dot.Valign = Align.Start;
+        dot.CanTarget = false;
+        var overlay = Overlay.New();
+        overlay.SetChild(b);
+        overlay.AddOverlay(dot);
+        void Update()
+        {
+            bool attention = Model.ArtistNeedsAttention;
+            dot.Visible = attention;
+            b.TooltipText = !attention ? "Artist profile: your name in shared pictures"
+                : Model.Prefs.ArtistName.Length == 0 ? "Artist profile: not set up yet. Your name goes into shared pictures."
+                : "Artist profile: time to check it's still right";
+        }
+        artistDots.Add(Update);
+        Update();
+        return overlay;
+    }
+
     void OnModelChanged(Change c)
     {
+        if ((c & Change.Preferences) != 0) foreach (var u in artistDots) u();
         if ((c & Change.Items) != 0) RebuildList();
         if ((c & (Change.Rows | Change.Item)) != 0) UpdateRows();
         if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();

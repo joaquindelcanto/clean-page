@@ -210,6 +210,17 @@ public sealed class ShareDialog : Window
             model.SavePrefs();
             Loaded += (_, _) => Dispatcher.BeginInvoke(() => { new ArtistDialog(this, model).ShowDialog(); model.PrepareShareFiles(); Update(); });
         }
+        else if (model.ArtistDueForCheck)                                       // once a year: is it still right?
+        {
+            Loaded += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                var answer = MessageBox.Show(this,
+                    model.ArtistSummary + "\n\nIt goes into every picture you share or export.\n\nChoose Yes if it's still right, or No to update it.",
+                    "Is your artist profile still right?", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (answer == MessageBoxResult.Yes) model.ConfirmArtist();
+                else { new ArtistDialog(this, model).ShowDialog(); model.PrepareShareFiles(); Update(); }
+            });
+        }
     }
 
     void OnModelChanged(Change c) { if ((c & (Change.Share | Change.Preferences)) != 0) Update(); }
@@ -276,7 +287,7 @@ public sealed class ArtistDialog : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         var p = model.Prefs;
-        bool firstTime = p.ArtistName.Length == 0;
+        bool firstTime = p.ArtistName.Length == 0, yearly = model.ArtistDueForCheck;
         TextBox Field(string value) => new() { Text = value, Padding = new Thickness(8, 5, 8, 6) };
         var name = Field(p.ArtistName); var link = Field(p.ArtistLink); var email = Field(p.ArtistEmail);
         var preview = Text("", 13);
@@ -299,7 +310,10 @@ public sealed class ArtistDialog : Window
         save.IsDefault = true; cancel.IsCancel = true; save.MinWidth = 110; cancel.MinWidth = 110;
         var buttons = HStack(8, cancel, save);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var content = VStack(10, Text("Artist Profile", 20, false, FontWeights.SemiBold), intro,
+        var due = Text("It's been a year. Check these are still right, then Save.", 13);
+        due.Foreground = new SolidColorBrush(Color.FromRgb(0xC8, 0x6A, 0x10));
+        due.Visibility = yearly ? Visibility.Visible : Visibility.Collapsed;
+        var content = VStack(10, Text("Artist Profile", 20, false, FontWeights.SemiBold), due, intro,
             Text("Name", 12, true), name, Text("Website or social", 12, true), link, Text("Email (optional)", 12, true), email,
             Card(VStack(4, Text("Each picture you share will say", 12, true), preview)), note, buttons);
         content.Margin = new Thickness(24);

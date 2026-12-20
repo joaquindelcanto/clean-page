@@ -20,7 +20,7 @@ struct CleanPageApp: App {
         .commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton()
-                Button("Artist Profile…") { model.showArtistProfile = true }
+                Button(ArtistProfile.current.isSet ? "Artist Profile…" : "Set Up Artist Profile…") { model.showArtistProfile = true }
             }
             CommandGroup(replacing: .newItem) {
                 Button("Add Photos…") { model.showOpenPanel() }
@@ -77,6 +77,9 @@ struct ContentView: View {
                     Label("Add Photos", systemImage: "plus")
                 }
                 .help("Add photos of your artwork")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                ArtistProfileButton()
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -431,6 +434,7 @@ struct ShareExportSheet: View {
     @AppStorage("originalPrefix") private var originalPrefix = true
     @AppStorage("saveFolder") private var saveFolderPath = ""      // empty = Pictures › Clean Page; the last folder chosen is kept
     @State private var allPages = false
+    @State private var yearlyCheck = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -519,7 +523,15 @@ struct ShareExportSheet: View {
             if !ArtistProfile.current.isSet && !ArtistProfile.asked {      // the first share: offer to sign pictures
                 ArtistProfile.asked = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.showArtistProfile = true }
+            } else if ArtistProfile.dueForCheck {                           // once a year: is it still right?
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { yearlyCheck = true }
             }
+        }
+        .alert("Is your artist profile still right?", isPresented: $yearlyCheck) {
+            Button("Still Right") { ArtistProfile.confirm() }
+            Button("Update…") { model.showArtistProfile = true }
+        } message: {
+            Text(ArtistProfile.current.summary + "\n\nIt goes into every picture you share or export.")
         }
         .onChange(of: model.signShare) { _ in model.prepareShareFiles() }
         .sheet(isPresented: Binding(get: { model.showArtistProfile && model.showShare },
@@ -619,15 +631,51 @@ struct InTheFiles: View {
     }
 }
 
+/// The toolbar button for the artist profile. A dot shows while it isn't set up, or once a year when it is time to
+/// check it is still right (user, Dec 20).
+struct ArtistProfileButton: View {
+    @EnvironmentObject var model: AppModel
+    @State private var attention = ArtistProfile.needsAttention
+
+    var body: some View {
+        Button { model.showArtistProfile = true } label: {
+            Label {
+                Text("Artist Profile")
+            } icon: {
+                Image(systemName: "signature")
+                    .overlay(alignment: .topTrailing) {
+                        if attention {
+                            Circle().fill(.orange).frame(width: 7, height: 7).offset(x: 3, y: -2)
+                        }
+                    }
+            }
+        }
+        .help(attention ? (ArtistProfile.current.isSet ? "Artist profile: time to check it's still right"
+                                                        : "Artist profile: not set up yet. Your name goes into shared pictures.")
+                        : "Artist profile: your name in shared pictures")
+        .onReceive(NotificationCenter.default.publisher(for: ArtistProfile.changed)) { _ in
+            attention = ArtistProfile.needsAttention
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            attention = ArtistProfile.needsAttention
+        }
+    }
+}
+
 /// The artist profile: set up once, then written into every picture shared or exported (user, Dec 19).
 struct ArtistProfileSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var profile = ArtistProfile.current
     private let firstTime = !ArtistProfile.current.isSet
+    private let yearlyCheck = ArtistProfile.dueForCheck
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Artist Profile").font(.title2.bold())
+            if yearlyCheck {
+                Label("It's been a year. Check these are still right, then Save.", systemImage: "calendar.badge.clock")
+                    .foregroundStyle(.orange)
+            }
             Text("Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this Mac only.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

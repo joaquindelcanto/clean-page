@@ -9,6 +9,7 @@ struct ShareView: View {
     @State private var leftApp = false        // ...and the person went to another app from it (Instagram, say)
     @State private var profile = ArtistProfile.current
     @State private var showProfile = false
+    @State private var yearlyCheck = false
 
     var body: some View {
         NavigationStack {
@@ -59,9 +60,17 @@ struct ShareView: View {
                 if !profile.isSet && !ArtistProfile.asked {        // the first share: offer to sign pictures
                     ArtistProfile.asked = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showProfile = true }
+                } else if ArtistProfile.dueForCheck {                 // once a year: is it still right?
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { yearlyCheck = true }
                 }
             }
             .onChange(of: model.signShare) { _, _ in model.prepareShareFiles() }
+            .alert("Is your artist profile still right?", isPresented: $yearlyCheck) {
+                Button("Still Right") { ArtistProfile.confirm() }
+                Button("Update…") { showProfile = true }
+            } message: {
+                Text(profile.summary + "\n\nIt goes into every picture you share.")
+            }
             .sheet(isPresented: $showProfile, onDismiss: {
                 profile = ArtistProfile.current
                 model.prepareShareFiles()

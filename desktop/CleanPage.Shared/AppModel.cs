@@ -780,9 +780,35 @@ public sealed class AppModel
     public void SaveArtist(string name, string link, string email)
     {
         Prefs.ArtistName = name.Trim(); Prefs.ArtistLink = link.Trim(); Prefs.ArtistEmail = email.Trim();
+        Prefs.ArtistConfirmed = DateTime.Now;
         SavePrefs();
         Notify(Change.Preferences);
     }
+
+    /// The profile is set but nobody has checked it for a year (user, Dec 20). A profile from before the check
+    /// existed counts from the first time this is asked.
+    public bool ArtistDueForCheck
+    {
+        get
+        {
+            if (Prefs.ArtistName.Length == 0) return false;
+            if (Prefs.ArtistConfirmed is not { } when) { Prefs.ArtistConfirmed = DateTime.Now; Prefs.Save(); return false; }
+            return DateTime.Now >= when.AddYears(1);
+        }
+    }
+
+    /// The profile button shows a dot: not set up yet, or due for its yearly check.
+    public bool ArtistNeedsAttention => Prefs.ArtistName.Length == 0 || ArtistDueForCheck;
+
+    /// The person said the profile is still right.
+    public void ConfirmArtist()
+    {
+        Prefs.ArtistConfirmed = DateTime.Now;
+        SavePrefs();
+    }
+
+    /// The profile as one line per field, for the yearly question.
+    public string ArtistSummary => string.Join("\n", new[] { Prefs.ArtistName, Prefs.ArtistLink, Prefs.ArtistEmail }.Where(x => x.Length > 0));
     int shareTicket;
 
     public void PrepareShareFiles()

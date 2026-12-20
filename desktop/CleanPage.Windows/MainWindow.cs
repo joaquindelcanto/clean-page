@@ -19,6 +19,7 @@ public sealed class MainWindow : Window
     readonly TextBlock countText = Text("", 12, true);
     readonly ContentControl body = new();
     Button shareButton = null!;
+    readonly List<Action> artistDots = new();      // each artist profile button's reminder dot
     bool namingShown;
     readonly Grid workArea = new();
     readonly FrameworkElement welcome;
@@ -106,7 +107,7 @@ public sealed class MainWindow : Window
                                      new TextBlock { Text = "Share / Export", VerticalAlignment = VerticalAlignment.Center });
         shareButton = new Button { Content = shareContent, Padding = new Thickness(10, 5, 12, 6), ToolTip = "Share or export this page (Ctrl+E)" };
         shareButton.Click += (_, _) => ShowShare();
-        var toolsRight = HStack(4, shareButton, rotateButton, moreButton);
+        var toolsRight = HStack(4, shareButton, ArtistButton(), rotateButton, moreButton);
         DockPanel.SetDock(toolsRight, Dock.Right);
         toolbar.Children.Add(toolsRight);
         viewBar.HorizontalAlignment = HorizontalAlignment.Center;
@@ -188,6 +189,7 @@ public sealed class MainWindow : Window
         Content = root;
 
         AddShortcuts();
+        Activated += (_, _) => { foreach (var u in artistDots) u(); };
         Model.Changed += OnModelChanged;
         Closing += (_, _) => Model.Shutdown();
         RebuildList();
@@ -222,7 +224,8 @@ public sealed class MainWindow : Window
         Item("Add Photos…", ChoosePhotos, "Ctrl+O");
         Item("Rotate", () => Model.RotateSelected(), "Ctrl+R");
         Item("Share / Export…", ShowShare, "Ctrl+E");
-        Item("Artist Profile…", () => new ArtistDialog(this, Model).ShowDialog());
+        var artistItem = Item("Artist Profile…", () => new ArtistDialog(this, Model).ShowDialog());
+        m.Opened += (_, _) => artistItem.Header = Model.Prefs.ArtistName.Length > 0 ? "Artist Profile…" : "Set Up Artist Profile…";
         m.Items.Add(new Separator());
         Item("Zoom In", () => Model.ZoomIn(), "Ctrl++");
         Item("Zoom Out", () => Model.ZoomOut(), "Ctrl+−");
@@ -259,8 +262,36 @@ public sealed class MainWindow : Window
 
     // MARK: reacting to the model
 
+    /// The artist profile button. An orange dot shows while it isn't set up, or once a year when it is time to check
+    /// it is still right (user, Dec 20).
+    Button ArtistButton()
+    {
+        var dot = new System.Windows.Shapes.Ellipse
+        {
+            Width = 7, Height = 7, Fill = new SolidColorBrush(Color.FromRgb(0xF2, 0x8C, 0x28)),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -2, -3, 0),
+        };
+        var grid = new Grid();
+        grid.Children.Add(new TextBlock { Text = "\uE77B", FontFamily = IconFont, FontSize = 16 });
+        grid.Children.Add(dot);
+        var b = new Button { Content = grid, Padding = new Thickness(8, 6, 8, 6) };
+        b.Click += (_, _) => new ArtistDialog(this, Model).ShowDialog();
+        void Update()
+        {
+            bool attention = Model.ArtistNeedsAttention;
+            dot.Visibility = attention ? Visibility.Visible : Visibility.Collapsed;
+            b.ToolTip = !attention ? "Artist profile: your name in shared pictures"
+                : Model.Prefs.ArtistName.Length == 0 ? "Artist profile: not set up yet. Your name goes into shared pictures."
+                : "Artist profile: time to check it's still right";
+        }
+        artistDots.Add(Update);
+        Update();
+        return b;
+    }
+
     void OnModelChanged(Change c)
     {
+        if ((c & Change.Preferences) != 0) foreach (var u in artistDots) u();
         if ((c & Change.Items) != 0) RebuildList();
         if ((c & (Change.Rows | Change.Item)) != 0) UpdateRows();
         if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
