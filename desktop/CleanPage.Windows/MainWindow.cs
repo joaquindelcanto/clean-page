@@ -195,6 +195,7 @@ public sealed class MainWindow : Window
         RebuildList();
         OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
         Loaded += (_, _) => Model.CheckForUpdates(Program.Version, "windows");
+        Loaded += async (_, _) => await Feedback.SendWaitingAsync();     // feedback saved while offline
         // Narrow windows (small laptops, large text scaling): slimmer side columns leave room for the picture.
         SizeChanged += (_, _) =>
         {
@@ -233,6 +234,8 @@ public sealed class MainWindow : Window
         m.Items.Add(new Separator());
         Item("How to Use Clean Page", ShowGuide, "F1");
         Item("Check for Updates", () => Model.CheckForUpdates(Program.Version, "windows", userAsked: true));
+        Item("Send Feedback…", () => new FeedbackDialog(this, Model, null).ShowDialog());
+        Item("Report a Problem with This Page…", () => new FeedbackDialog(this, Model, Model.SelectedItem).ShowDialog());
         Item("About Clean Page", ShowAbout);
         return m;
     }

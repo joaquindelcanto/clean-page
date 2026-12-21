@@ -159,6 +159,7 @@ public sealed class MainWindow
         RebuildList();
         OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
         Model.CheckForUpdates(Program.Version, "linux");
+        Task.Run(Feedback.SendWaitingAsync);                 // feedback saved while offline
     }
 
     // MARK: layout
@@ -330,6 +331,8 @@ public sealed class MainWindow
         var section3 = Gio.Menu.New();
         section3.Append("How to Use Clean Page", "win.guide");
         section3.Append("Check for Updates", "win.updates");
+        section3.Append("Send Feedback…", "win.feedback");
+        section3.Append("Report a Problem with This Page…", "win.report");
         section3.Append("About Clean Page", "win.about");
         menu.AppendSection(null, section3);
         var menuButton = MenuButton.New();
@@ -370,6 +373,8 @@ public sealed class MainWindow
         Action("zoom-fit", () => Model.ZoomToFit(), "<Control>0");
         Action("guide", ShowGuide, "F1");
         Action("updates", () => Model.CheckForUpdates(Program.Version, "linux", userAsked: true));
+        Action("feedback", () => new FeedbackDialog(Window, Model, null));
+        Action("report", () => new FeedbackDialog(Window, Model, Model.SelectedItem));
         Action("artist", () => new ArtistDialog(Window, Model, null));
         Action("about", ShowAbout);
         Action("close", () => Window.Close(), "<Control>w");

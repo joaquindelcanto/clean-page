@@ -321,3 +321,98 @@ public sealed class ArtistDialog : Window
         Loaded += (_, _) => name.Focus();
     }
 }
+
+/// Send Feedback (Dec 21, 2026): a problem, an idea, a question. Lists everything that goes with the message.
+public sealed class FeedbackDialog : Window
+{
+    public FeedbackDialog(Window owner, AppModel model, PhotoItem? page)
+    {
+        Owner = owner;
+        Title = "Send Feedback";
+        Width = 520;
+        SizeToContent = SizeToContent.Height;
+        ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+        var about = Feedback.About(Program.Version);
+        var problems = ProblemLog.Entries;
+
+        var kinds = new ComboBox { Padding = new Thickness(8, 5, 8, 6) };
+        foreach (var (_, title) in FeedbackReport.Kinds) kinds.Items.Add(title);
+        kinds.SelectedIndex = page != null ? 0 : 1;
+        var message = new TextBox
+        {
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 240,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(8, 5, 8, 6),
+        };
+        var contact = new TextBox { Padding = new Thickness(8, 5, 8, 6) };
+        var contactNote = Text("Only if you'd like a reply.", 12, true);
+        var picture = new CheckBox { Content = page != null ? "Picture of “" + page.Name + "” (its photo, made smaller)" : "", IsChecked = page != null };
+        picture.Visibility = page != null ? Visibility.Visible : Visibility.Collapsed;
+        var log = new CheckBox { Content = "Recent problems (" + problems.Count + ")", IsChecked = true };
+        log.Visibility = problems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var logText = new TextBox
+        {
+            Text = string.Join("\n", problems.TakeLast(30)), IsReadOnly = true, FontFamily = new FontFamily("Consolas"), FontSize = 11,
+            MaxHeight = 120, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed,
+        };
+        var showLog = Btn("Show", () => logText.Visibility = logText.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible);
+        showLog.Visibility = log.Visibility;
+        var logRow = new DockPanel();
+        DockPanel.SetDock(showLog, Dock.Right);
+        logRow.Children.Add(showLog);
+        logRow.Children.Add(log);
+        var aboutText = Text("App: Clean Page " + about.Version + "\nDevice: " + about.Platform + " (" + about.Device + ")\nSystem: " + about.Os, 13);
+        var note = Text("Nothing else is sent: no other pages, photos, names or notes. Recent problems list what went wrong in Clean Page, without file or page names.", 12, true);
+        note.TextWrapping = TextWrapping.Wrap;
+
+        var send = Btn("Send", () => { }, accent: true);
+        var cancel = Btn("Cancel", Close);
+        send.IsDefault = true; cancel.IsCancel = true; send.MinWidth = 110; cancel.MinWidth = 110;
+        void Check()
+        {
+            bool emailOk = Feedback.LooksLikeEmail(contact.Text);
+            contactNote.Text = emailOk ? "Only if you'd like a reply." : "That email address doesn't look right.";
+            send.IsEnabled = message.Text.Trim().Length > 0 && emailOk;
+        }
+        message.TextChanged += (_, _) => Check();
+        contact.TextChanged += (_, _) => Check();
+        Check();
+        send.Click += async (_, _) =>
+        {
+            send.IsEnabled = false;
+            var r = new FeedbackReport
+            {
+                Kind = FeedbackReport.Kinds[Math.Max(0, kinds.SelectedIndex)].Kind,
+                Message = message.Text.Trim(), Contact = contact.Text.Trim(),
+                Platform = about.Platform, Version = about.Version, Os = about.Os, Device = about.Device,
+                Details = "Pages: " + model.Items.Count + "\nLanguage: " + System.Globalization.CultureInfo.CurrentUICulture.Name,
+                Log = log.IsChecked == true ? string.Join("\n", problems) : "",
+            };
+            string? photo = picture.IsChecked == true ? page?.Path : null;
+            bool saved = await Task.Run(() =>
+            {
+                if (photo != null && Feedback.SmallPicture(model.Codec, photo) is { } jpeg) r.Picture = Convert.ToBase64String(jpeg);
+                return Feedback.Save(r);
+            });
+            if (!saved)
+            {
+                MessageBox.Show(this, "Your message couldn't be saved. Is the disk full?", "Send Feedback");
+                send.IsEnabled = true;
+                return;
+            }
+            int left = await Feedback.SendWaitingAsync();
+            MessageBox.Show(this, left == 0 ? "Thank you! Your message was sent."
+                : "Thank you! Your message is saved and will be sent the next time Clean Page is online.", "Send Feedback");
+            Close();
+        };
+        var buttons = HStack(8, cancel, send);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var content = VStack(10, Text("Send Feedback", 20, false, FontWeights.SemiBold), kinds,
+            Text("Your message", 12, true), message, Text("Email (optional)", 12, true), contact, contactNote,
+            Card(VStack(6, Text("Sent with your message", 12, true), aboutText, picture, logRow, logText, note)), buttons);
+        content.Margin = new Thickness(24);
+        Content = content;
+        Loaded += (_, _) => message.Focus();
+    }
+}

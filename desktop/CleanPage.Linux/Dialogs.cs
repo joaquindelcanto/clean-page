@@ -402,3 +402,136 @@ public sealed class ArtistDialog
         dialog.Present(parent);
     }
 }
+
+/// Send Feedback (Dec 21, 2026): a problem, an idea, a question. Lists everything that goes with the message.
+public sealed class FeedbackDialog
+{
+    public FeedbackDialog(Gtk.Window parent, AppModel model, PhotoItem? page)
+    {
+        var dialog = Adw.Dialog.New();
+        dialog.SetTitle("Send Feedback");
+        dialog.SetContentWidth(500);
+        var about = Feedback.About(Program.Version);
+        var problems = ProblemLog.Entries;
+
+        var kind = Adw.ComboRow.New();
+        kind.SetTitle("Kind");
+        kind.SetModel(StringList.New(FeedbackReport.Kinds.Select(k => k.Title).ToArray()));
+        kind.SetSelected(page != null ? 0u : 1u);
+        var kindGroup = Adw.PreferencesGroup.New();
+        kindGroup.Add(kind);
+
+        var message = TextView.New();
+        message.WrapMode = WrapMode.WordChar;
+        message.TopMargin = message.BottomMargin = 8;
+        message.LeftMargin = message.RightMargin = 10;
+        var scroll = ScrolledWindow.New();
+        scroll.SetChild(message);
+        scroll.SetSizeRequest(-1, 140);
+        scroll.AddCssClass("card");
+        var messageGroup = Adw.PreferencesGroup.New();
+        messageGroup.SetTitle("Your message");
+        messageGroup.Add(scroll);
+
+        var contact = Adw.EntryRow.New();
+        contact.SetTitle("Email (optional)");
+        var contactGroup = Adw.PreferencesGroup.New();
+        contactGroup.SetDescription("Only if you'd like a reply.");
+        contactGroup.Add(contact);
+
+        var sentWith = Adw.PreferencesGroup.New();
+        sentWith.SetTitle("Sent with your message");
+        sentWith.SetDescription("Nothing else is sent: no other pages, photos, names or notes. Recent problems list what went wrong in Clean Page, without file or page names.");
+        foreach (var (label, value) in new[] { ("App", "Clean Page " + about.Version), ("Device", about.Platform + " (" + about.Device + ")"), ("System", about.Os) })
+        {
+            var row = Adw.ActionRow.New();
+            row.SetTitle(GLib.Markup.EscapeText(value));
+            row.SetSubtitle(label);
+            row.AddCssClass("property");
+            sentWith.Add(row);
+        }
+        var picture = Adw.SwitchRow.New();
+        if (page != null)
+        {
+            picture.SetTitle(GLib.Markup.EscapeText("Picture of “" + page.Name + "”"));
+            picture.SetSubtitle("Its photo, made smaller");
+            picture.SetActive(true);
+            sentWith.Add(picture);
+        }
+        var log = Adw.SwitchRow.New();
+        if (problems.Count > 0)
+        {
+            log.SetTitle("Recent problems (" + problems.Count + ")");
+            log.SetActive(true);
+            sentWith.Add(log);
+            var list = Adw.ExpanderRow.New();
+            list.SetTitle("Show recent problems");
+            var text = Label.New(string.Join("\n", problems.TakeLast(30)));
+            text.Wrap = true; text.Xalign = 0; text.Selectable = true;
+            text.AddCssClass("monospace"); text.AddCssClass("caption");
+            Margins(text, 10);
+            list.AddRow(text);
+            sentWith.Add(list);
+        }
+
+        var header = Adw.HeaderBar.New();
+        header.SetShowEndTitleButtons(false);
+        header.SetShowStartTitleButtons(false);
+        var cancel = Btn("Cancel", () => dialog.Close());
+        var send = Btn("Send", () => { }, "suggested-action");
+        header.PackStart(cancel);
+        header.PackEnd(send);
+        string Typed() { message.Buffer!.GetBounds(out var a, out var b); return message.Buffer.GetText(a, b, false).Trim(); }
+        void Check()
+        {
+            bool emailOk = Feedback.LooksLikeEmail(contact.GetText());
+            contactGroup.SetDescription(emailOk ? "Only if you'd like a reply." : "That email address doesn't look right.");
+            send.Sensitive = Typed().Length > 0 && emailOk;
+        }
+        message.Buffer!.OnChanged += (_, _) => Check();
+        contact.OnChanged += (_, _) => Check();
+        Check();
+        send.OnClicked += (_, _) =>
+        {
+            send.Sensitive = false;
+            var r = new FeedbackReport
+            {
+                Kind = FeedbackReport.Kinds[(int)Math.Min(kind.GetSelected(), 3u)].Kind,
+                Message = Typed(), Contact = contact.GetText().Trim(),
+                Platform = about.Platform, Version = about.Version, Os = about.Os, Device = about.Device,
+                Details = "Pages: " + model.Items.Count + "\nLanguage: " + System.Globalization.CultureInfo.CurrentUICulture.Name,
+                Log = problems.Count > 0 && log.GetActive() ? string.Join("\n", problems) : "",
+            };
+            string? photo = page != null && picture.GetActive() ? page.Path : null;
+            Task.Run(async () =>
+            {
+                if (photo != null && Feedback.SmallPicture(model.Codec, photo) is { } jpeg) r.Picture = Convert.ToBase64String(jpeg);
+                bool saved = Feedback.Save(r);
+                int left = saved ? await Feedback.SendWaitingAsync() : -1;
+                GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
+                {
+                    string text = left < 0 ? "Your message couldn't be saved. Is the disk full?"
+                        : left == 0 ? "Thank you! Your message was sent."
+                        : "Thank you! Your message is saved and will be sent the next time Clean Page is online.";
+                    var done = Adw.AlertDialog.New("Send Feedback", text);
+                    done.AddResponse("ok", "OK");
+                    done.OnResponse += (_, _) => { if (left >= 0) dialog.Close(); else send.Sensitive = true; };
+                    done.Present(parent);
+                    return false;
+                });
+            });
+        };
+
+        var body = VBox(18, kindGroup, messageGroup, contactGroup, sentWith);
+        Margins(body, 18);
+        var page2 = ScrolledWindow.New();
+        page2.SetChild(body);
+        page2.SetPropagateNaturalHeight(true);
+        var view = Adw.ToolbarView.New();
+        view.AddTopBar(header);
+        view.SetContent(page2);
+        dialog.SetChild(view);
+        dialog.Present(parent);
+        message.GrabFocus();
+    }
+}
