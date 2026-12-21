@@ -828,7 +828,7 @@ struct ArtistProfileSheet: View {
                 Label("It's been a year. Check these are still right, then Save.", systemImage: "calendar.badge.clock")
                     .foregroundStyle(.orange)
             }
-            Text("Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this Mac only.")
+            Text("Added to every picture you share or export, so leave out anything you'd rather not give out. Saved on this Mac, with no account or upload.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Form {

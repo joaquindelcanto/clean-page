@@ -20,7 +20,7 @@ on:
         type: boolean
         default: false
       books:
-        description: "With screenshots: only the Books screens on the iPhone, with book files sent and opened (quicker)"
+        description: "With screenshots: only the Books screens (iPhone, and a few on iPad), with book files sent and opened (quicker)"
         type: boolean
         default: false
       runner:
@@ -108,8 +108,9 @@ jobs:
             DATA=$(limit 30 xcrun simctl get_app_container "$UDID" app.cleanpage.CleanPage data) && python3 /tmp/seed.py "$DATA" ../macOS/Resources/welcome-before.jpg
             say "seeded $DATA"
             if [ "${{ inputs.books }}" = "true" ]; then
-              for S in home book page arrange cover show spread shared sharedbook again conflict askyou; do run "$UDID" "$TAG-books-$S" -CPBooks $S; done
-              break
+              if [ "$DEVICE" = "iPhone 13 mini" ]; then LIST="home book page arrange cover show spread shared sharedbook again conflict askyou"; else LIST="home book sharedbook"; fi
+              for S in $LIST; do run "$UDID" "$TAG-books-$S" -CPBooks $S; done
+              continue
             fi
             if [ "${{ inputs.animation }}" != "true" ]; then
             run "$UDID" "$TAG-projects"

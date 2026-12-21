@@ -362,7 +362,7 @@ public sealed class ArtistDialog
         var email = Field("Email (optional)", p.ArtistEmail);
         var group = Adw.PreferencesGroup.New();
         group.SetDescription((yearly ? "It's been a year. Check these are still right, then Save.\n\n" : "") +
-                             "Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this computer only.");
+                             "Added to every picture you share or export, so leave out anything you'd rather not give out. Saved on this computer, with no account or upload.");
         group.Add(name); group.Add(link); group.Add(email);
         var preview = Text("");
         preview.Wrap = true;

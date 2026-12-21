@@ -35,12 +35,17 @@ struct PadRootView: View {
         .onAppear {
             if model.selection == nil { model.selection = model.items.first?.id }
         }
+        // a book opens over everything; turned sideways (the iPad's usual way) it shows two pages at once
+        .fullScreenCover(isPresented: Binding(get: { model.openBook != nil }, set: { if !$0 { model.openBook = nil } })) {
+            BookScreen().environmentObject(model)
+        }
     }
 }
 
 private struct PadSidebar: View {
     @EnvironmentObject var model: AppModel
     @State private var detailsFor: PhotoItem?
+    @State private var addingToBook: [UUID]?
 
     var body: some View {
         List(selection: $model.selection) {
@@ -66,12 +71,30 @@ private struct PadSidebar: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
             }
-            Section {
+            // Books (Dec 21): your books, then books other people shared, above the pages
+            Section(model.sharedBooks.isEmpty ? "Books" : "Your Books") {
+                ForEach(model.yourBooks) { book in PadBookRow(book: book) }
+                Button {
+                    let id = model.newBook()
+                    model.bookToSetUp = id
+                    model.openBook = id
+                } label: {
+                    Label("New Book", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            if !model.sharedBooks.isEmpty {
+                Section("Shared With You") {
+                    ForEach(model.sharedBooks) { book in PadBookRow(book: book) }
+                }
+            }
+            Section("All Pages") {
                 ForEach(model.items) { item in
                     PadRow(item: item)
                         .tag(item.id)
                         .contextMenu {
                             Button { detailsFor = item } label: { Label("Name and Details…", systemImage: "pencil") }
+                            Button { addingToBook = [item.id] } label: { Label("Add to Book…", systemImage: "book.closed") }
                             Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
                                 Label("Report a Problem…", systemImage: "exclamationmark.bubble")
                             }
@@ -94,6 +117,61 @@ private struct PadSidebar: View {
         .sheet(item: $detailsFor) { item in
             PageDetailsView(item: item).environmentObject(model)
         }
+        .sheet(isPresented: Binding(get: { addingToBook != nil }, set: { if !$0 { addingToBook = nil } })) {
+            AddToBookSheet(pageIDs: addingToBook ?? []).environmentObject(model)
+        }
+    }
+}
+
+/// A book in the iPad's sidebar: a small cover, the title, and how many pages (or who shared it).
+private struct PadBookRow: View {
+    @EnvironmentObject var model: AppModel
+    let book: BookRecord
+
+    var body: some View {
+        Button {
+            BookFeel.shared.play(.turn)
+            model.openBook = book.id
+        } label: {
+            let aspect: CGFloat = CGFloat(max(0.55, min(1.2, book.leafAspect)))
+            let coverHeight: CGFloat = 44 / aspect
+            HStack(spacing: 12) {
+                BookCoverView(book: book)
+                    .frame(width: 44, height: coverHeight)
+                    .frame(width: 48, height: 62)
+                    .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(book.title.isEmpty ? "Untitled" : book.title)
+                        .font(.subheadline.weight(.semibold)).lineLimit(2)
+                        .foregroundStyle(.primary)
+                    Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if book.isShared {
+                Button { if let id = model.copyBook(book.id) { model.openBook = id } } label: {
+                    Label("Make a Copy", systemImage: "plus.square.on.square")
+                }
+                Button(role: .destructive) { model.deleteBook(book.id) } label: { Label("Remove Book", systemImage: "trash") }
+            } else {
+                Button { model.sendBook(book.id, forOthers: false) } label: {
+                    Label("Send to My Other Devices…", systemImage: "laptopcomputer.and.iphone")
+                }
+                Button { model.sendBook(book.id, forOthers: true) } label: {
+                    Label("Send to Someone Else…", systemImage: "square.and.arrow.up")
+                }
+            }
+        }
+    }
+
+    private var caption: String {
+        let n: Int = model.pageItems(of: book).count
+        let pages: String = n == 1 ? "1 page" : String(n) + " pages"
+        guard let from = book.from else { return pages }
+        return "From " + (from.name.isEmpty ? "someone" : from.name) + " · " + pages
     }
 }
 

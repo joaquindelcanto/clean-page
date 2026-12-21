@@ -32,7 +32,7 @@ struct ArtistProfileView: View {
                 } header: {
                     Text("Artist")
                 } footer: {
-                    Text("Kept on this device only. Anything here goes into every picture you share, so leave out what you'd rather not hand out.")
+                    Text("Added to every picture you share, so leave out anything you'd rather not give out. Saved on this device, with no account or upload.")
                 }
                 Section {
                     if let s = Signature.make(profile: profile, details: nil) {

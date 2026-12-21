@@ -301,7 +301,7 @@ public sealed class ArtistDialog : Window
         }
         name.TextChanged += (_, _) => Show(); link.TextChanged += (_, _) => Show(); email.TextChanged += (_, _) => Show();
         Show();
-        var intro = Text("Your name and how to reach you go into every picture Clean Page shares or exports. Kept on this computer only.", 13, true);
+        var intro = Text("Added to every picture you share or export, so leave out anything you'd rather not give out. Saved on this computer, with no account or upload.", 13, true);
         intro.TextWrapping = TextWrapping.Wrap;
         var note = Text("The copyright year is the year a picture is shared. Turn off Sign These Pictures to leave it off one share. A piece someone else made can name its own artist under About the Piece.", 12, true);
         note.TextWrapping = TextWrapping.Wrap;
