@@ -18,7 +18,7 @@ CREATE TABLE reports (
 );
 CREATE INDEX reports_created ON reports(created);
 
--- A picture of a page, only when the person chose to attach one (a small JPEG, at most 1.5 MB).
+-- A picture of a page, only when the person chose to attach one (a small JPEG, at most 768 KB).
 CREATE TABLE pictures (
     report_id TEXT PRIMARY KEY,
     data      BLOB NOT NULL
