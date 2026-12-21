@@ -40,6 +40,10 @@ struct CleanPageApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("How to Use Clean Page") { model.showGuide = true }
+                Divider()
+                Button("Send Feedback…") { model.feedbackFor = FeedbackTarget(page: nil) }
+                Button("Report a Problem with This Page…") { model.feedbackFor = FeedbackTarget(page: model.selectedItem?.id) }
+                    .disabled(model.selectedItem == nil)
             }
         }
     }
@@ -115,6 +119,10 @@ struct ContentView: View {
                 .environmentObject(model)
         }
         // the artist profile opens over the main window, or over Share / Export when that is open
+        .sheet(item: $model.feedbackFor) { target in
+            FeedbackSheet(pageID: target.page).environmentObject(model)
+        }
+        .onAppear { Feedback.sendWaiting() }          // feedback saved while offline
         .sheet(isPresented: Binding(get: { model.showArtistProfile && !model.showShare },
                                     set: { if !$0 { model.showArtistProfile = false } })) {
             ArtistProfileSheet()
@@ -627,6 +635,150 @@ struct InTheFiles: View {
         GridRow {
             Text(label).foregroundStyle(.secondary)
             Text(verbatim: value).lineLimit(2)
+        }
+    }
+}
+
+/// Send Feedback (Dec 21, 2026): a problem, an idea, a question. Lists everything that goes with the message, and
+/// nothing else is sent. Help > Send Feedback…, or Help > Report a Problem with This Page….
+struct FeedbackSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let pageID: UUID?
+
+    @State private var kind: FeedbackReport.Kind
+    @State private var message = ""
+    @State private var contact = ""
+    @State private var includeLog = true
+    @State private var includePicture: Bool
+    @State private var showLog = false
+    @State private var sending = false
+    @State private var result: String?
+
+    private let about = Feedback.about
+    private let problems = ProblemLog.entries
+
+    init(pageID: UUID?) {
+        self.pageID = pageID
+        _kind = State(initialValue: pageID == nil ? .idea : .bug)
+        _includePicture = State(initialValue: pageID != nil)
+    }
+
+    private var page: PhotoItem? { pageID.flatMap { id in model.items.first { $0.id == id } } }
+    private var contactLooksWrong: Bool {
+        let c = contact.trimmingCharacters(in: .whitespaces)
+        return !c.isEmpty && (!c.contains("@") || !c.contains(".") || c.contains(" "))
+    }
+    private var canSend: Bool {
+        !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending && !contactLooksWrong
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Send Feedback").font(.title2.bold())
+            Picker("", selection: $kind) {
+                ForEach(FeedbackReport.Kind.allCases) { k in Text(k.title).tag(k) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Text(heading).font(.headline)
+            TextEditor(text: $message)
+                .font(.body)
+                .frame(minHeight: 120, maxHeight: 220)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35)))
+            if kind == .bug {
+                Text("What you did, what you expected, and what happened instead.").font(.caption).foregroundStyle(.secondary)
+            }
+            TextField("Email (optional, only if you'd like a reply)", text: $contact)
+                .textFieldStyle(.roundedBorder)
+            if contactLooksWrong {
+                Text("That email address doesn't look right.").font(.caption).foregroundStyle(.red)
+            }
+            GroupBox("Sent with your message") {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(about.lines, id: \.label) { line in
+                        HStack(alignment: .top) {
+                            Text(line.label).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+                            Text(verbatim: line.value)
+                        }
+                    }
+                    if let page {
+                        Toggle("Picture of “" + page.name + "” (its photo, made smaller)", isOn: $includePicture)
+                    }
+                    if !problems.isEmpty {
+                        HStack {
+                            Toggle("Recent problems (" + String(problems.count) + ")", isOn: $includeLog)
+                            Spacer()
+                            Button(showLog ? "Hide" : "Show") { showLog.toggle() }.controlSize(.small)
+                        }
+                        if showLog {
+                            ScrollView {
+                                Text(problems.suffix(30).joined(separator: "\n"))
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 110)
+                        }
+                    }
+                    Text("Nothing else is sent: no other pages, photos, names or notes. Recent problems list what went wrong in Clean Page, without file or page names.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                if sending { ProgressView().controlSize(.small) }
+                Button("Send", action: send).keyboardShortcut(.defaultAction).disabled(!canSend)
+            }
+        }
+        .padding(22)
+        .frame(width: 520)
+        .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil; dismiss() } })) {
+            Button("OK") {}
+        }
+    }
+
+    private var heading: String {
+        switch kind {
+        case .bug: return "What happened?"
+        case .idea: return "Your idea"
+        case .question: return "Your question"
+        case .other: return "Your message"
+        }
+    }
+
+    private func send() {
+        sending = true
+        var r = FeedbackReport(kind: kind, message: message.trimmingCharacters(in: .whitespacesAndNewlines))
+        r.contact = contact.trimmingCharacters(in: .whitespaces)
+        r.platform = about.platform
+        r.version = about.version
+        r.os = about.os
+        r.device = about.device
+        r.details = "Pages: " + String(model.items.count) + "\nLanguage: " + (Locale.preferredLanguages.first ?? "")
+        if includeLog { r.log = problems.joined(separator: "\n") }
+        let photo: URL? = includePicture ? page?.url : nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            if let photo, let data = Feedback.smallPicture(photo) { r.picture = data.base64EncodedString() }
+            let saved = Feedback.save(r)
+            DispatchQueue.main.async {
+                guard saved else {
+                    sending = false
+                    result = "Your message couldn't be saved. Is the Mac's disk full?"
+                    return
+                }
+                Feedback.sendWaiting { _, left in
+                    sending = false
+                    result = left == 0 ? "Thank you! Your message was sent."
+                        : "Thank you! Your message is saved and will be sent the next time Clean Page is online."
+                }
+            }
         }
     }
 }

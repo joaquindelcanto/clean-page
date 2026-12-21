@@ -270,6 +270,7 @@ final class AppModel: ObservableObject {
                 DispatchQueue.main.async {
                     self.importing -= 1
                     guard let file else {
+                        ProblemLog.note("Couldn't copy an imported photo into Clean Page")
                         self.message = "“" + source.lastPathComponent + "” couldn't be copied into Clean Page."
                         return
                     }
@@ -373,6 +374,7 @@ final class AppModel: ObservableObject {
                 self.isLoading = false
                 self.session = s
                 self.sessionItem = id
+                if s == nil { ProblemLog.note("Couldn't open a page's photo") }
                 if let s = s {
                     self.originalImage = s.original
                     self.photoSize = s.photoSize
@@ -672,6 +674,7 @@ final class AppModel: ObservableObject {
     @Published var shareFiles: ShareFiles?
     @Published var signShare = true          // sign this share or export with the artist profile; on again each time
     @Published var showArtistProfile = false
+    @Published var feedbackFor: FeedbackTarget?    // the Send Feedback form, about a page or not
     private var shareTicket = 0
 
     func prepareShareFiles() {
@@ -704,6 +707,7 @@ final class AppModel: ObservableObject {
                     }
                 }
             }
+            if made.main == nil { ProblemLog.note("Couldn't make the pictures to share") }
             DispatchQueue.main.async {
                 guard let self, self.shareTicket == ticket else { return }
                 self.shareFiles = made
@@ -775,7 +779,10 @@ final class AppModel: ObservableObject {
                 self.exporting = false
                 self.lastExportFolder = folderURL
                 if f == 0 { self.message = d == 1 ? "Exported 1 page." : "Exported \(d) pages." }
-                else { self.message = "Exported \(d). \(f) couldn’t be exported." }
+                else {
+                    ProblemLog.note("Couldn't export " + String(f) + (f == 1 ? " page" : " pages"))
+                    self.message = "Exported \(d). \(f) couldn’t be exported."
+                }
             }
         }
     }

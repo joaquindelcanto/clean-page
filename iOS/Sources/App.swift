@@ -13,6 +13,7 @@ struct CleanPageApp: App {
                 .environmentObject(model)
                 .tint(Theme.accent)
                 .onOpenURL { url in model.openBookFile(url) }      // a book file from AirDrop, Messages, Mail or Files
+                .onAppear { Feedback.sendWaiting() }               // feedback saved while offline
         }
     }
 }
@@ -58,6 +59,7 @@ struct RootView: View {
                         model.addPhoto(data: data, fileExtension: type?.preferredFilenameExtension ?? "jpg")
                     } else {
                         model.message = "That photo couldn't be opened."
+                        ProblemLog.note("Couldn't open a photo from the library")
                     }
                 }
             }
@@ -70,6 +72,9 @@ struct RootView: View {
             }
         }
         .modifier(BookTransferAlerts(active: model.openBook == nil))
+        .sheet(item: $model.feedbackFor) { target in
+            FeedbackView(pageID: target.page).environmentObject(model)
+        }
         .sheet(isPresented: $model.showGuide) {
             NavigationStack {
                 WelcomeView(inSheet: true)

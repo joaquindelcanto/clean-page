@@ -72,6 +72,9 @@ private struct PadSidebar: View {
                         .tag(item.id)
                         .contextMenu {
                             Button { detailsFor = item } label: { Label("Name and Details…", systemImage: "pencil") }
+                            Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
+                                Label("Report a Problem…", systemImage: "exclamationmark.bubble")
+                            }
                             Button(role: .destructive) { model.requestRemove([item.id]) } label: { Label("Remove", systemImage: "trash") }
                         }
                 }

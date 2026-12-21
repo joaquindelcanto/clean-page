@@ -187,6 +187,7 @@ extension AppModel {
         makeBookFile(bookID, forOthers: forOthers) { url, version in
             guard let url else {
                 self.message = "The book file couldn't be made. Is the iPhone full?"
+                ProblemLog.note("Couldn't make a book file")
                 return
             }
             Presenter.share([url]) { completed in
@@ -221,6 +222,7 @@ extension AppModel {
                 switch result {
                 case .success(let imp): self.decide(imp)
                 case .failure(let e):
+                    ProblemLog.note("Couldn't open a book file", e)
                     let text: String = (e as? BookFile.Problem) == .newerFormat
                         ? "This book was made by a newer Clean Page. Update Clean Page to open it."
                         : "This file couldn't be opened as a Clean Page book."
@@ -490,7 +492,10 @@ extension AppModel {
                     _ = BookFile.extract(p, from: imp.url, start: imp.start, to: dir.appendingPathComponent(name))
                 case .receive(let p, let id, let render):
                     let raw = work.appendingPathComponent(p.id.uuidString + "-" + p.fileName)
-                    guard BookFile.extract(p, from: imp.url, start: imp.start, to: raw) else { continue }
+                    guard BookFile.extract(p, from: imp.url, start: imp.start, to: raw) else {
+                        ProblemLog.note("Couldn't take a picture out of a book file")
+                        continue
+                    }
                     var r = p.record
                     r.id = id
                     var picture: URL = raw

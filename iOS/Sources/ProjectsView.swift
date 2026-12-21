@@ -42,6 +42,9 @@ struct ProjectsView: View {
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showShare = true }
                                 } label: { Label("Share…", systemImage: "square.and.arrow.up") }
                                 Button { addingToBook = [item.id] } label: { Label("Add to Book…", systemImage: "book.closed") }
+                                Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
+                                    Label("Report a Problem…", systemImage: "exclamationmark.bubble")
+                                }
                                 Button(role: .destructive) { model.requestRemove([item.id]) } label: {
                                     Label("Remove", systemImage: "trash")
                                 }
@@ -292,6 +295,19 @@ struct WelcomeView: View {
                     Text("Works offline. Your photos never leave this device.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if inSheet {
+                        Button {
+                            model.showGuide = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.feedbackFor = FeedbackTarget(page: nil) }
+                        } label: {
+                            Label("Send Feedback…", systemImage: "envelope")
+                        }
+                        .padding(.top, 8)
+                        Text("Found a problem, have an idea or a question? Tell the maker of Clean Page.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 .buttonBorderShape(.roundedRectangle(radius: 14))
                 .padding(.top, 4)

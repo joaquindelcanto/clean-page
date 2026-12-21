@@ -293,6 +293,7 @@ public sealed class AppModel
                     Importing--;
                     if (file == null)
                     {
+                        ProblemLog.Note("Couldn't copy an imported photo into Clean Page");
                         Message = "“" + System.IO.Path.GetFileName(source) + "” couldn't be copied into Clean Page.";
                         Notify(Change.Message | Change.Storage);
                         return;
@@ -415,6 +416,7 @@ public sealed class AppModel
                 else
                 {
                     Preview = null;
+                    ProblemLog.Note(File.Exists(path) ? "Couldn't open a page's photo" : "A page's photo is missing");
                     Message = File.Exists(path)
                         ? "This photo couldn't be opened."
                         : "The original photo can't be found. It may have been moved or deleted. You can remove it from the list.";
@@ -765,6 +767,7 @@ public sealed class AppModel
             {
                 Exporting = false;
                 LastExportFolder = lastFolder;
+                if (ff > 0) ProblemLog.Note("Couldn't export " + ff + (ff == 1 ? " page" : " pages"));
                 Message = ff == 0 ? (dd == 1 ? "Exported 1 page." : $"Exported {dd} pages.") : $"Exported {dd}. {ff} couldn’t be exported.";
                 Notify(Change.Exporting | Change.Message);
             });
@@ -848,7 +851,7 @@ public sealed class AppModel
                     }
                 }
             }
-            catch (Exception e) { Console.Error.WriteLine(e); }
+            catch (Exception e) { Console.Error.WriteLine(e); ProblemLog.Note("Couldn't make the pictures to share", e); }
             finally { if (own) s?.Dispose(); }
             post(() =>
             {

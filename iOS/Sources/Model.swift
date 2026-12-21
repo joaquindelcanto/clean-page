@@ -149,6 +149,7 @@ final class AppModel: ObservableObject {
     @Published var showLibrary = false
     @Published var showShare = false
     @Published var showGuide = false
+    @Published var feedbackFor: FeedbackTarget?      // the Send Feedback form, about a page or not
     @Published var showCorners = false
     @Published var requestedTool: EditTool?          // a panel the iPhone editor should open when it appears
     @Published var namingItem: PhotoItem?            // a new page waiting for its name (asked right after adding it)
@@ -332,6 +333,7 @@ final class AppModel: ObservableObject {
         let id = UUID()
         guard let file = ProjectStore.shared.storeOriginal(data, fileExtension: fileExtension, for: id) else {
             message = "The photo couldn't be saved. Is the iPhone full?"
+            ProblemLog.note("Couldn't save a new photo")
             return false
         }
         var record = ProjectRecord(id: id, name: Self.newName(), originalFileName: file)
@@ -466,6 +468,7 @@ final class AppModel: ObservableObject {
                 self.isLoading = false
                 self.session = s
                 self.sessionItem = id
+                if s == nil { ProblemLog.note("Couldn't open a page's photo") }
                 if let s = s {
                     self.originalImage = s.original
                     self.photoSize = s.photoSize
@@ -741,6 +744,7 @@ final class AppModel: ObservableObject {
                     }
                 }
             }
+            if made.main == nil { ProblemLog.note("Couldn't make the pictures to share") }
             DispatchQueue.main.async {
                 guard let self, self.shareTicket.isCurrent(ticket) else { return }
                 self.shareFiles = made
