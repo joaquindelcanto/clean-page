@@ -164,7 +164,7 @@ jobs:
           # changes to the Mac app and shared code since the last published version
           LAST="$(git tag -l 'v*' --sort=-v:refname | head -n 1)"
           {
-            echo "Development build $CP_BUILD, for trying changes before they are published. Changes since ${LAST:-the start}:"
+            echo "Development build $CP_BUILD (commit ${GITHUB_SHA:0:7}), for trying changes before they are published. Changes since ${LAST:-the start}:"
             echo
             git log --no-merges --format='- %s' ${LAST:+$LAST..}HEAD -- Core Shared macOS | head -n 40
           } > notes.md
@@ -202,9 +202,9 @@ jobs:
 
       - name: Publish to the dev pre-release
         run: |
-          # the "dev" tag follows the newest dev build; the release on it is a pre-release, never "latest"
-          git tag -f dev HEAD
-          git push -f origin refs/tags/dev
+          # The release "dev" is a pre-release, never "latest". Its tag stays where it was first made: GitHub doesn't let
+          # this workflow's key move a tag past commits that change workflow files, and only the files matter for
+          # updates. The notes say which commit the build is from.
           if gh release view dev >/dev/null 2>&1; then
             gh release edit dev --prerelease --latest=false --title "Clean Page Dev $CP_VERSION ($CP_BUILD)" --notes-file notes.md
           else

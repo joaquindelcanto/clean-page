@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 21, 2026 (Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
+Last updated: December 21, 2026 (the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
 
 ---
 
@@ -91,7 +91,7 @@ If the upload fails, the first red step says why: "Check the secrets" (a secret 
 "Clean Page Dev" is a second copy of the Mac app for trying changes before they are published. It installs beside the real Clean Page and never touches it: it has its own app ID (`app.cleanpage.CleanPage.dev`), its own pages (`~/Library/Application Support/Clean Page Dev`), settings, save folder (Pictures > Clean Page Dev) and an icon with an orange DEV band. `mac-dev.yml` builds it after each change to the Mac app or the shared engine and replaces the files of the `dev` pre-release on the Releases page (https://github.com/joaquindelcanto/clean-page/releases/tag/dev): `Clean-Page-Dev.dmg` and `appcast-dev.xml`. The dev app reads that feed and offers each new dev build like an update; its version reads like "1.4 dev", with the build number (the count of commits) in brackets.
 
 - **Install once:** download https://github.com/joaquindelcanto/clean-page/releases/download/dev/Clean-Page-Dev.dmg and drag Clean Page Dev to Applications.
-- **Real users are not affected:** the real app and the Windows and Ubuntu apps only read `releases/latest/...`, and GitHub never counts a pre-release as the latest release. The `dev` tag is moved to each new dev build; `release.yml` and `ios-release.yml` ignore it.
+- **Real users are not affected:** the real app and the Windows and Ubuntu apps only read `releases/latest/...`, and GitHub never counts a pre-release as the latest release. The `dev` tag stays where it was first made (GitHub doesn't let the workflow move a tag past commits that change workflow files); each dev build replaces the release's files, and its notes name the commit. `release.yml` and `ios-release.yml` ignore it.
 - **Then publish** as in section 4 when the dev build looks right.
 - The version name comes from the first line of `docs/NEXT-RELEASE.md`.
 
