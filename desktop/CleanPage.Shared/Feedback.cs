@@ -39,7 +39,7 @@ public static class Feedback
 {
     /// The feedback server's address. Filled in once the owner's Cloudflare account is set up; until then, reports
     /// wait on the computer.
-    public static readonly string? Endpoint = null;
+    public static readonly string? Endpoint = "https://clean-page-feedback.joaquin-delcanto.workers.dev";
 
     public static string Outbox => Path.Combine(ProjectStore.DataRoot, "Outbox");
 

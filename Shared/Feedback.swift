@@ -78,7 +78,7 @@ enum Feedback {
     /// The feedback server's address. Filled in once the owner's Cloudflare account is set up
     /// (macOS/Set Up Feedback.command, then the Feedback server workflow prints the address). Until then, reports
     /// wait on the device.
-    static let endpoint: URL? = nil
+    static let endpoint: URL? = URL(string: "https://clean-page-feedback.joaquin-delcanto.workers.dev")
 
     /// Shown on the form, so the person knows what goes with their message.
     struct About {
