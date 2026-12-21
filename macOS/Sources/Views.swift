@@ -858,8 +858,8 @@ struct FeedbackSheet: View {
                 }
                 Feedback.sendWaiting { _, left in
                     sending = false
-                    result = left == 0 ? "Thank you! Your message was sent."
-                        : "Thank you! Your message is saved and will be sent the next time Clean Page is online."
+                    result = left == 0 ? "Thank you for the feedback!  We have received your message. ✅"
+                        : "Thank you for the feedback! Your message is saved and will be sent the next time Clean Page is online."
                 }
             }
         }

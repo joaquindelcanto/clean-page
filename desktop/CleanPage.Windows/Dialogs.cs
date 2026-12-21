@@ -403,8 +403,8 @@ public sealed class FeedbackDialog : Window
                 return;
             }
             int left = await Feedback.SendWaitingAsync();
-            MessageBox.Show(this, left == 0 ? "Thank you! Your message was sent."
-                : "Thank you! Your message is saved and will be sent the next time Clean Page is online.", "Send Feedback");
+            MessageBox.Show(this, left == 0 ? "Thank you for the feedback!  We have received your message. ✅"
+                : "Thank you for the feedback! Your message is saved and will be sent the next time Clean Page is online.", "Send Feedback");
             Close();
         };
         var buttons = HStack(8, cancel, send);

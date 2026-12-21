@@ -512,8 +512,8 @@ public sealed class FeedbackDialog
                 GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
                 {
                     string text = left < 0 ? "Your message couldn't be saved. Is the disk full?"
-                        : left == 0 ? "Thank you! Your message was sent."
-                        : "Thank you! Your message is saved and will be sent the next time Clean Page is online.";
+                        : left == 0 ? "Thank you for the feedback!  We have received your message. ✅"
+                        : "Thank you for the feedback! Your message is saved and will be sent the next time Clean Page is online.";
                     var done = Adw.AlertDialog.New("Send Feedback", text);
                     done.AddResponse("ok", "OK");
                     done.OnResponse += (_, _) => { if (left >= 0) dialog.Close(); else send.Sensitive = true; };
