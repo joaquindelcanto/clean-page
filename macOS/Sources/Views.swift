@@ -784,7 +784,7 @@ struct FeedbackSheet: View {
                         }
                     }
                     if let page {
-                        Toggle("“" + page.name + "”: its photo as taken (up to 1.8 MB), corners and adjustments", isOn: $includePicture)
+                        Toggle("“" + page.name + "”: its photo as taken (made smaller if over 1.8 MB), with its corners and adjustments", isOn: $includePicture)
                     }
                     if !problems.isEmpty {
                         HStack {
@@ -802,7 +802,7 @@ struct FeedbackSheet: View {
                             .frame(maxHeight: 110)
                         }
                     }
-                    Text("Nothing else is sent: no other pages, photos, names or notes. Recent problems list what went wrong in Clean Page, without file or page names.")
+                    Text("Nothing else is sent: no other pages or photos, and no page names, descriptions or notes." + (problems.isEmpty ? "" : " “Recent problems” lists errors Clean Page ran into on this Mac, such as a photo it couldn't open. It never includes file or page names."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

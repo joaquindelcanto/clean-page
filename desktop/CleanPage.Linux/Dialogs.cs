@@ -441,7 +441,7 @@ public sealed class FeedbackDialog
 
         var sentWith = Adw.PreferencesGroup.New();
         sentWith.SetTitle("Sent with your message");
-        sentWith.SetDescription("Nothing else is sent: no other pages, photos, names or notes. Recent problems list what went wrong in Clean Page, without file or page names.");
+        sentWith.SetDescription("Nothing else is sent: no other pages or photos, and no page names, descriptions or notes." + (problems.Count == 0 ? "" : " “Recent problems” lists errors Clean Page ran into on this computer, such as a photo it couldn't open. It never includes file or page names."));
         foreach (var (label, value) in new[] { ("App", "Clean Page " + about.Version), ("Device", about.Platform + " (" + about.Device + ")"), ("System", about.Os) })
         {
             var row = Adw.ActionRow.New();
@@ -454,7 +454,7 @@ public sealed class FeedbackDialog
         if (page != null)
         {
             picture.SetTitle(GLib.Markup.EscapeText("“" + page.Name + "”: photo and settings"));
-            picture.SetSubtitle("Its photo as taken (up to 1.8 MB), corners and adjustments");
+            picture.SetSubtitle("Its photo as taken (made smaller if over 1.8 MB), with its corners and adjustments");
             picture.SetActive(true);
             sentWith.Add(picture);
         }

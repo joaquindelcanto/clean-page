@@ -71,7 +71,7 @@ struct FeedbackView: View {
                         Toggle(isOn: $includePicture) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("“" + page.name + "”: photo and settings")
-                                Text("The photo as taken, and its corners and adjustments, so the problem can be recreated")
+                                Text("The photo as taken (made smaller if over 1.8 MB), with its corners and adjustments, so the problem can be recreated")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -89,9 +89,7 @@ struct FeedbackView: View {
                 } header: {
                     Text("Sent with your message")
                 } footer: {
-                    Text("Nothing else is sent: no other pages, photos, names or notes. "
-                         + (page != nil ? "The photo is sent at up to 1.8 MB. " : "")
-                         + "Recent problems list what went wrong in Clean Page, without file or page names.")
+                    Text("Nothing else is sent: no other pages or photos, and no page names, descriptions or notes." + (problems.isEmpty ? "" : " “Recent problems” lists errors Clean Page ran into on this device, such as a photo it couldn't open. It never includes file or page names."))
                 }
             }
             .navigationTitle("Send Feedback")

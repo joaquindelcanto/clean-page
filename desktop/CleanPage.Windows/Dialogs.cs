@@ -347,7 +347,7 @@ public sealed class FeedbackDialog : Window
         };
         var contact = new TextBox { Padding = new Thickness(8, 5, 8, 6) };
         var contactNote = Text("Only if you'd like a reply.", 12, true);
-        var picture = new CheckBox { Content = page != null ? "“" + page.Name + "”: its photo as taken (up to 1.8 MB), corners and adjustments" : "", IsChecked = page != null };
+        var picture = new CheckBox { Content = page != null ? "“" + page.Name + "”: its photo as taken (made smaller if over 1.8 MB), with its corners and adjustments" : "", IsChecked = page != null };
         picture.Visibility = page != null ? Visibility.Visible : Visibility.Collapsed;
         var log = new CheckBox { Content = "Recent problems (" + problems.Count + ")", IsChecked = true };
         log.Visibility = problems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -363,7 +363,7 @@ public sealed class FeedbackDialog : Window
         logRow.Children.Add(showLog);
         logRow.Children.Add(log);
         var aboutText = Text("App: Clean Page " + about.Version + "\nDevice: " + about.Platform + " (" + about.Device + ")\nSystem: " + about.Os, 13);
-        var note = Text("Nothing else is sent: no other pages, photos, names or notes. Recent problems list what went wrong in Clean Page, without file or page names.", 12, true);
+        var note = Text("Nothing else is sent: no other pages or photos, and no page names, descriptions or notes." + (problems.Count == 0 ? "" : " “Recent problems” lists errors Clean Page ran into on this computer, such as a photo it couldn't open. It never includes file or page names."), 12, true);
         note.TextWrapping = TextWrapping.Wrap;
 
         var send = Btn("Send", () => { }, accent: true);
