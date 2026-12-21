@@ -3,6 +3,11 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// A book file double-clicked in Finder, or sent by AirDrop or Mail.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        OpenedFiles.waiting.append(contentsOf: urls)
+        NotificationCenter.default.post(name: OpenedFiles.arrived, object: nil)
+    }
     func applicationDidFinishLaunching(_ notification: Notification) { Updates.shared.start() }
 }
 
@@ -28,6 +33,19 @@ struct CleanPageApp: App {
                 Button("Share / Export…") { model.showShare = true }
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(model.selectedItem == nil)
+                Divider()
+                Button("New Book") {
+                    let id = model.newBook()
+                    model.bookToSetUp = id
+                    model.openBook = id
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Open Book File…") { model.showOpenBookPanel() }
+                Menu("Send Book") {
+                    Button("To My Other Devices…") { if let id = model.openBook { model.prepareBookFile(id, forOthers: false) } }
+                    Button("To Someone Else…") { if let id = model.openBook { model.prepareBookFile(id, forOthers: true) } }
+                }
+                .disabled(model.book(model.openBook).map { $0.isShared } ?? true)
             }
             CommandGroup(after: .sidebar) {
                 Divider()
@@ -51,6 +69,13 @@ struct CleanPageApp: App {
 
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
+
+    /// Book files opened from Finder, AirDrop or Mail.
+    private func openWaitingFiles() {
+        let files = OpenedFiles.waiting
+        OpenedFiles.waiting.removeAll()
+        if !files.isEmpty { model.add(urls: files) }
+    }
     @State private var columns: NavigationSplitViewVisibility = .detailOnly   // the empty list is hidden on the welcome screen
 
     private var removalShown: Binding<Bool> {
@@ -62,7 +87,9 @@ struct ContentView: View {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 340)
         } detail: {
-            if model.items.isEmpty {
+            if let bookID = model.openBook {
+                BookView(bookID: bookID, pictures: model.bookPictures)
+            } else if model.items.isEmpty {
                 WelcomeView()
             } else {
                 HStack(spacing: 0) {
@@ -99,10 +126,13 @@ struct ContentView: View {
             model.add(urls: urls)
             return true
         }
-        .onChange(of: model.items.isEmpty) { empty in
+        .onChange(of: model.items.isEmpty && model.books.isEmpty) { empty in
             withAnimation { columns = empty ? .detailOnly : .all }
         }
-        .onAppear { columns = model.items.isEmpty ? .detailOnly : .all }      // saved photos reopen with the list showing
+        .onAppear { columns = model.items.isEmpty && model.books.isEmpty ? .detailOnly : .all }   // saved photos reopen with the list showing
+        .modifier(BookAlerts())
+        .onReceive(NotificationCenter.default.publisher(for: OpenedFiles.arrived)) { _ in openWaitingFiles() }
+        .onAppear { openWaitingFiles() }
         .confirmationDialog(model.removalTitle, isPresented: removalShown, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { [request = model.removalRequest] in model.confirmRemoval(request) }
             Button("Cancel", role: .cancel) { model.removalRequest = nil }
@@ -144,13 +174,59 @@ struct ContentView: View {
     }
 }
 
+/// What's picked in the sidebar: a page, or a book (Dec 21).
+enum SidebarPick: Hashable {
+    case page(UUID)
+    case book(UUID)
+}
+
 struct Sidebar: View {
     @EnvironmentObject var model: AppModel
 
+    private var pick: Binding<SidebarPick?> {
+        Binding(get: {
+            if let b = model.openBook { return .book(b) }
+            return model.selection.map { .page($0) }
+        }, set: { value in
+            switch value {
+            case .book(let id): model.openBook = id
+            case .page(let id): model.selection = id
+            case nil: break
+            }
+        })
+    }
+
     var body: some View {
-        List(model.items, selection: $model.selection) { item in
-            PhotoRow(item: item, onRemove: { model.requestRemove(item.id) },
-                     onShare: { model.selection = item.id; model.showShare = true })
+        List(selection: pick) {
+            Section(model.sharedBooks.isEmpty ? "Books" : "Your Books") {
+                ForEach(model.yourBooks) { book in
+                    BookRow(book: book).tag(SidebarPick.book(book.id))
+                }
+                Button {
+                    let id = model.newBook()
+                    model.bookToSetUp = id
+                    model.openBook = id
+                } label: {
+                    Label("New Book", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help("A book: your pages in an order of their own, to show or send. Drag pages onto a book to add them.")
+            }
+            if !model.sharedBooks.isEmpty {
+                Section("Shared With You") {
+                    ForEach(model.sharedBooks) { book in
+                        BookRow(book: book).tag(SidebarPick.book(book.id))
+                    }
+                }
+            }
+            Section("Pages") {
+                ForEach(model.items) { item in
+                    PhotoRow(item: item, onRemove: { model.requestRemove(item.id) },
+                             onShare: { model.selection = item.id; model.showShare = true })
+                        .tag(SidebarPick.page(item.id))
+                        .draggable(item.id.uuidString)
+                }
+            }
         }
         .onDeleteCommand { model.requestRemoveSelected() }
         .safeAreaInset(edge: .bottom) {

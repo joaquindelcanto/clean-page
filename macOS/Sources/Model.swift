@@ -22,9 +22,13 @@ final class PhotoItem: ObservableObject, Identifiable {
     var quad: [CGPoint]? { didSet { changed() } }                 // nil = find the page automatically
     var missing = false                // Clean Page's copy of the photo could not be found
     var onChange: (() -> Void)?
+    // A finished picture that came in someone's book (Shared/BookLibrary.swift): kept in its own folder, shown as it
+    // is, never in the page list.
+    let receivedInfo: ReceivedStore.Info?
 
     /// A newly imported photo, already copied into the project folder as `originalFileName`.
     init(id: UUID, imported source: URL, originalFileName: String, created: Date = Date()) {
+        self.receivedInfo = nil
         self.id = id
         self.created = created
         self.originalFileName = originalFileName
@@ -35,6 +39,7 @@ final class PhotoItem: ObservableObject, Identifiable {
 
     /// Reopens a saved project.
     init(record r: ProjectRecord, originalFileName: String) {
+        self.receivedInfo = nil
         self.id = r.id
         self.created = r.created
         self.originalFileName = originalFileName
@@ -47,6 +52,24 @@ final class PhotoItem: ObservableObject, Identifiable {
         self.settings = r.settings
         self.missing = !FileManager.default.fileExists(atPath: url.path)
     }
+
+    /// A finished picture from someone's book.
+    init(received r: ProjectRecord, info: ReceivedStore.Info) {
+        self.receivedInfo = info
+        self.id = r.id
+        self.created = r.created
+        self.originalFileName = r.originalFileName ?? "picture.jpg"
+        self.url = ReceivedStore.shared.folder(for: r.id).appendingPathComponent(r.originalFileName ?? "picture.jpg")
+        self.sourcePath = nil
+        self.name = r.name
+        self.details = r.details
+        self.rotation = r.rotation
+        self.quad = r.quad
+        self.settings = r.settings
+        self.missing = !FileManager.default.fileExists(atPath: url.path)
+    }
+
+    var isReceived: Bool { receivedInfo != nil }
 
     var record: ProjectRecord {
         var r = ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
@@ -89,7 +112,17 @@ final class Ticket {
 
 final class AppModel: ObservableObject {
     @Published var items: [PhotoItem] = []
-    @Published var selection: UUID? { didSet { if selection != oldValue { loadSession() } } }
+    @Published var selection: UUID? { didSet { if selection != oldValue { loadSession(); if selection != nil { openBook = nil } } } }
+    // Books (Dec 21; shared rules in Shared/BookLibrary.swift)
+    @Published var books: [BookRecord] = [] { didSet { if books != oldValue { BookStore.shared.save(books) } } }
+    @Published var openBook: UUID? { didSet { if openBook != nil && openBook != oldValue { selection = nil } } }
+    @Published var received: [UUID: PhotoItem] = [:]   // finished pictures from other people's books, by page ID
+    @Published var bookAlert: BookAlert?
+    @Published var bookBusy: String?
+    @Published var readyBookFile: ReadyBookFile?       // a book file made to send: Share… or Save to a Folder…
+    @Published var removingBook: UUID?                 // asking before deleting (or removing a shared) book
+    @Published var bookToSetUp: UUID?                  // a new book: Cover & Pages opens first
+    let bookPictures = BookPictures()
     @Published var viewMode: ViewMode = .cleaned { didSet { if viewMode != oldValue { zoomToFit(); refreshPreview() } } }
     @Published var preview: CGImage?
     @Published var previewMode: ViewMode = .cleaned     // which view the current preview image was made for
@@ -123,6 +156,8 @@ final class AppModel: ObservableObject {
 
     init() {
         loadSavedProjects()
+        books = BookStore.shared.load()
+        loadReceived()
         // two-finger scroll (or the mouse wheel) moves around a zoomed-in image; with Command it zooms
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self = self, self.pointerOverPreview else { return event }
@@ -214,7 +249,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Save a photo's project shortly after it changes (several quick changes are saved once).
-    private func watch(_ item: PhotoItem) {
+    func watch(_ item: PhotoItem) {
         item.onChange = { [weak self, weak item] in
             guard let self = self, let item = item else { return }
             self.pendingSaves[item.id]?.cancel()
@@ -227,7 +262,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func loadThumbnail(_ item: PhotoItem) {
+    func loadThumbnail(_ item: PhotoItem) {
         guard !item.missing else { return }
         let url = item.url
         thumbs.async {
@@ -237,6 +272,11 @@ final class AppModel: ObservableObject {
     }
 
     func add(urls: [URL]) {
+        // book files go to Books, not the page list
+        let bookFiles = urls.filter { $0.pathExtension.lowercased() == BookFile.fileExtension }
+        if let first = bookFiles.first { openBookFile(first) }
+        let urls = urls.filter { $0.pathExtension.lowercased() != BookFile.fileExtension }
+        guard !urls.isEmpty else { return }
         var files: [URL] = []
         for u in urls {
             var isDir: ObjCBool = false
@@ -323,7 +363,12 @@ final class AppModel: ObservableObject {
         if case .all = removalRequest {
             return "Clean Page's copies of the photos, with their corners and settings, will be deleted. Your own photo files and anything you've already saved are not affected."
         }
-        return "Clean Page's copy of the photo, with its corners and settings, will be deleted. Your own photo file and anything you've already saved are not affected."
+        var text = "Clean Page's copy of the photo, with its corners and settings, will be deleted. Your own photo file and anything you've already saved are not affected."
+        if case .one(let id) = removalRequest {
+            let holding = books.filter { !$0.isShared && $0.pages.contains(id) }.map { "“" + ($0.title.isEmpty ? "Untitled" : $0.title) + "”" }
+            if !holding.isEmpty { text += " It will also be taken out of " + holding.joined(separator: ", ") + "." }
+        }
+        return text
     }
 
     /// Take a photo off the list and delete its project, with Clean Page's copy. The user's own file is not touched.
@@ -334,6 +379,7 @@ final class AppModel: ObservableObject {
         items[index].onChange = nil
         items.remove(at: index)
         ProjectStore.shared.delete(id)
+        books = books.map { b in var b = b; b.pages.removeAll { $0 == id }; if b.coverPage == id { b.coverPage = nil }; return b }
         if selection == id {
             selection = items.isEmpty ? nil : items[min(index, items.count - 1)].id
         }
@@ -347,7 +393,9 @@ final class AppModel: ObservableObject {
             ProjectStore.shared.delete(item.id)
         }
         pendingSaves.removeAll()
+        let gone = Set(items.map(\.id))
         items.removeAll()
+        books = books.map { b in var b = b; b.pages.removeAll { gone.contains($0) }; return b }
         selection = nil
         updateStorageUsed()
     }

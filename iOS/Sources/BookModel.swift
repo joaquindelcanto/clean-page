@@ -2,64 +2,8 @@ import SwiftUI
 import AVFoundation
 
 // Books (user, Dec 19): what the app keeps about them, the pictures their leaves show, and how adding, taking out,
-// moving and turning pages feel (a haptic tap and, if wanted, a small paper sound).
-
-extension AppModel {
-    func book(_ id: UUID?) -> BookRecord? { books.first { $0.id == id } }
-
-    func updateBook(_ id: UUID, _ change: (inout BookRecord) -> Void) {
-        guard let i = books.firstIndex(where: { $0.id == id }) else { return }
-        var b = books[i]
-        change(&b)
-        books[i] = b
-    }
-
-    /// A new, empty book, placed first.
-    @discardableResult
-    func newBook(with pages: [UUID] = []) -> UUID {
-        var b = BookRecord()
-        b.pages = pages
-        let used = Set(books.map(\.cloth))
-        b.cloth = BookCloth.allCases.first { !used.contains($0) } ?? .teal
-        books.insert(b, at: 0)
-        return b.id
-    }
-
-    func deleteBook(_ id: UUID) {
-        books.removeAll { $0.id == id }
-        cleanUpReceived()
-    }
-
-    /// Puts pages into a book (at the end, or at `index`), skipping any already in it.
-    func addPages(_ ids: [UUID], to book: UUID, at index: Int? = nil) {
-        updateBook(book) { b in
-            let new = ids.filter { !b.pages.contains($0) }
-            let at = min(max(0, index ?? b.pages.count), b.pages.count)
-            b.pages.insert(contentsOf: new, at: at)
-        }
-    }
-
-    func takeOut(_ id: UUID, from book: UUID) {
-        updateBook(book) { $0.pages.removeAll { $0 == id } }
-        cleanUpReceived()
-    }
-
-    func movePage(_ id: UUID, in book: UUID, to index: Int) {
-        updateBook(book) { b in
-            guard let from = b.pages.firstIndex(of: id) else { return }
-            b.pages.remove(at: from)
-            b.pages.insert(id, at: min(max(0, index), b.pages.count))
-        }
-    }
-
-    /// The books a page is in.
-    func booksHolding(_ id: UUID) -> [BookRecord] { books.filter { $0.pages.contains(id) } }
-
-    func pageItem(_ id: UUID) -> PhotoItem? { items.first { $0.id == id } ?? received[id] }
-
-    /// A book's pages that still exist, in order.
-    func pageItems(of book: BookRecord) -> [PhotoItem] { book.pages.compactMap { pageItem($0) } }
-}
+// moving and turning pages feel (a haptic tap and, if wanted, a small paper sound). Adding, moving and taking out
+// pages: Shared/BookLibrary.swift.
 
 /// The pictures a book's leaves show: each page cleaned, or its print version, at a size for the screen. Made in
 /// the background and kept beside the page (so they are quick the next time) and, for the last few, in memory.

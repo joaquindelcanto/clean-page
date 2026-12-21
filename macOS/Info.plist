@@ -19,6 +19,29 @@
     <key>SUPublicEDKey</key><string>Mif+5XN9LQx0hrQYvrWDEC2dLbA8++HerlRn1wB5E3o=</string>
     <key>SUEnableAutomaticChecks</key><true/>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <!-- Book files (.cleanbook, Dec 21): Clean Page opens them from AirDrop, Mail, Messages or Finder -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Clean Page Book</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key><array><string>app.cleanpage.book</string></array>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>app.cleanpage.book</string>
+            <key>UTTypeDescription</key><string>Clean Page Book</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>cleanbook</string></array>
+                <key>public.mime-type</key><array><string>application/x-cleanpage-book</string></array>
+            </dict>
+        </dict>
+    </array>
     <key>NSHumanReadableCopyright</key><string>Works entirely offline. Your photos never leave this Mac.</string>
 </dict>
 </plist>
