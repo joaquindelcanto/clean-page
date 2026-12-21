@@ -289,6 +289,7 @@ struct BookView: View {
     @State private var forward = true
     @State private var showArrange = false
     @State private var showSettings = false
+    @State private var askSend = false
 
     init(bookID: UUID, pictures: BookPictures) {
         self.bookID = bookID
@@ -366,17 +367,14 @@ struct BookView: View {
             } else {
                 chip("Cover & Pages…", "book.closed") { showSettings = true }
                 chip("Arrange…", "square.grid.2x2") { showArrange = true }
-                Menu {
-                    Button("To My Other Devices…") { model.prepareBookFile(book.id, forOthers: false) }
-                    Button("To Someone Else…") { model.prepareBookFile(book.id, forOthers: true) }
-                } label: {
-                    Label("Send", systemImage: "square.and.arrow.up")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .padding(.horizontal, 12).frame(height: 28)
-                .background(BookTheme.chip, in: Capsule())
-                .help("To your other devices, with the original photos and edits; or to someone else, as finished pictures signed with the artist's name.")
+                chip("Send…", "square.and.arrow.up") { askSend = true }
+                    .help("To your other devices, with the original photos and edits; or to someone else, as finished pictures signed with the artist's name.")
+                    .confirmationDialog("Send “" + (book.title.isEmpty ? "Untitled" : book.title) + "”", isPresented: $askSend) {
+                        Button("To My Other Devices") { model.prepareBookFile(book.id, forOthers: false) }
+                        Button("To Someone Else") { model.prepareBookFile(book.id, forOthers: true) }
+                    } message: {
+                        Text("To your other devices, the book keeps the original photos and edits, so its pages stay editable there. To someone else, it holds only the finished pictures, signed with the artist's name. Your notes stay here.")
+                    }
             }
         }
         .padding(.horizontal, 20)
