@@ -132,7 +132,10 @@ struct ContentView: View {
         .onAppear { columns = model.items.isEmpty && model.books.isEmpty ? .detailOnly : .all }   // saved photos reopen with the list showing
         .modifier(BookAlerts())
         .onReceive(NotificationCenter.default.publisher(for: OpenedFiles.arrived)) { _ in openWaitingFiles() }
-        .onAppear { openWaitingFiles() }
+        .onAppear {
+            openWaitingFiles()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { model.macDemo() }
+        }
         .confirmationDialog(model.removalTitle, isPresented: removalShown, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { [request = model.removalRequest] in model.confirmRemoval(request) }
             Button("Cancel", role: .cancel) { model.removalRequest = nil }

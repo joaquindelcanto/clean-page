@@ -122,6 +122,8 @@ final class AppModel: ObservableObject {
     @Published var readyBookFile: ReadyBookFile?       // a book file made to send: Share… or Save to a Folder…
     @Published var removingBook: UUID?                 // asking before deleting (or removing a shared) book
     @Published var bookToSetUp: UUID?                  // a new book: Cover & Pages opens first
+    var demoLeaf = 0                                   // the build check's screenshots: open a book at this leaf
+    var demoSheet = ""                                 // … with Arrange or Cover & Pages open
     let bookPictures = BookPictures()
     @Published var viewMode: ViewMode = .cleaned { didSet { if viewMode != oldValue { zoomToFit(); refreshPreview() } } }
     @Published var preview: CGImage?

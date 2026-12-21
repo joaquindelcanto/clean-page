@@ -338,6 +338,10 @@ struct BookView: View {
                     model.bookToSetUp = nil
                     showSettings = true
                 }
+                if model.demoLeaf > 0 { leaf = model.demoLeaf; model.demoLeaf = 0 }
+                if model.demoSheet == "arrange" { showArrange = true }
+                if model.demoSheet == "settings" { showSettings = true }
+                model.demoSheet = ""
             }
         } else {
             Text("This book is no longer here.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -885,6 +889,67 @@ struct BookAlerts: ViewModifier {
         case .conflict: return "Changed on Both Devices"
         case .done(let title, _, _): return title
         case nil: return ""
+        }
+    }
+}
+
+// MARK: the build check's screenshots
+
+extension AppModel {
+    /// `-CPMacDemo book|spread|arrange|settings|shared|sharedbook|feedback`: sample pages (from the welcome picture) and
+    /// two sample books, opened the way the build check photographs them. Only the GitHub build check uses it.
+    func macDemo() {
+        guard let screen = UserDefaults.standard.string(forKey: "CPMacDemo"),
+              let sample = Bundle.main.url(forResource: "welcome-before", withExtension: "jpg") else { return }
+        NSApp.windows.first?.setFrame(NSRect(x: 40, y: 40, width: 1440, height: 900), display: true)
+        if items.isEmpty {
+            for (name, media) in [("Heart Energies", "Colored pencil"), ("Second Drawing", "Ink"), ("Garden Study", "Graphite")] {
+                let id = UUID()
+                guard let file = ProjectStore.shared.copyOriginal(from: sample, for: id) else { continue }
+                let item = PhotoItem(id: id, imported: sample, originalFileName: file)
+                item.name = name
+                item.details.media = media
+                item.details.dateMade = "Dec 14, 2026"
+                ProjectStore.shared.save(item.record)
+                watch(item)
+                items.append(item)
+                loadThumbnail(item)
+            }
+        }
+        guard items.count >= 3 else { return }
+        var a = BookRecord()
+        a.title = "Spring Studies"
+        a.subtitle = "Drawings from the garden"
+        a.pages = items.map(\.id)
+        var b = BookRecord()
+        b.title = "Portfolio 2026"
+        b.cloth = .oxblood
+        b.layout = .bookPage
+        b.pages = [items[1].id, items[2].id]
+        books = [a, b]
+        switch screen {
+        case "book": openBook = a.id
+        case "spread": demoLeaf = 1; openBook = a.id
+        case "arrange": demoSheet = "arrange"; openBook = a.id
+        case "settings": demoSheet = "settings"; openBook = b.id
+        case "feedback": selection = items.first?.id; feedbackFor = FeedbackTarget(page: items.first?.id)
+        case "shared", "sharedbook":
+            // as if Sam (made up; never the owner's details: build logs are public) had sent "Portfolio 2026"
+            let d = UserDefaults.standard
+            let realID = Library.id, realProfile = ArtistProfile.current
+            d.set(UUID().uuidString, forKey: "libraryID")
+            ArtistProfile.current = ArtistProfile(name: "Sam Rivera", link: "instagram.com/samdraws", email: "")
+            makeBookFile(b.id, forOthers: true) { url, _ in
+                guard let url else { return }
+                self.books.removeAll { $0.id == b.id }
+                self.openBookFile(url)
+                if screen == "sharedbook" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.bookAlert = nil; self.openBook = b.id; self.demoLeaf = 1 }
+                }
+            }
+            d.set(realID.uuidString, forKey: "libraryID")
+            ArtistProfile.current = realProfile
+        default: break
         }
     }
 }

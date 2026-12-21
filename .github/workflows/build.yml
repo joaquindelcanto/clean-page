@@ -9,6 +9,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      screenshots:
+        description: "Also open the app with sample books and print screenshots into the log"
+        type: boolean
+        default: false
       runner:
         description: "GitHub machine to build on (macos-15 for Apple Silicon)"
         default: macos-15-intel
@@ -30,6 +34,24 @@ jobs:
 
       - name: Build
         run: bash "macOS/Build Clean Page.command"
+
+      - name: Screenshots
+        if: ${{ inputs.screenshots }}
+        run: |
+          APP="$(ls -d macOS/build/*.app | head -n 1)"
+          shot() {   # shot <name> [launch arguments]
+            NAME=$1; shift
+            pkill -x CleanPage 2>/dev/null || true
+            sleep 1
+            open -n "$APP" --args "$@"
+            sleep 16
+            screencapture -x /tmp/shot.png || { echo "no screenshot for $NAME"; return; }
+            sips -s format jpeg -s formatOptions 70 -Z 1600 /tmp/shot.png --out /tmp/shot.jpg >/dev/null
+            echo "SCREENSHOT-BEGIN mac-$NAME"; base64 -i /tmp/shot.jpg; echo "SCREENSHOT-END"
+          }
+          # sample pages and books are made by the app itself (-CPMacDemo), from its welcome picture
+          for S in book spread arrange settings shared sharedbook feedback; do shot "$S" -CPMacDemo "$S"; done
+          pkill -x CleanPage 2>/dev/null || true
 
       - name: Keep the build log
         if: always()
