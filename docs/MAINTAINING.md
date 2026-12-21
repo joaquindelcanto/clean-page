@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 21, 2026 (the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
+Last updated: December 21, 2026 (the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
 
 ---
 
@@ -160,7 +160,7 @@ No credentials. The Windows .exe is not code-signed, so Windows SmartScreen show
 
 Three GitHub secrets, set with `macOS/Set Up Feedback.command`:
 - `CLOUDFLARE_ACCOUNT_ID`: which Cloudflare account (not very secret, kept there anyway).
-- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token from the "Edit Cloudflare Workers" template plus Account > D1 > Edit. It can change Workers and databases in the account, nothing else (not billing, not other settings). It doesn't expire. If it leaks, delete it at https://dash.cloudflare.com/profile/api-tokens and make a new one (run the script again; step 4 is the only one needed).
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare user API token named "Clean Page feedback server" with three permissions: Workers Scripts Edit, D1 Edit, Account Settings Read. The setup script opens Cloudflare's token page with these filled in (a "template URL"; Dec 21, 2026). It can change Workers and databases in the account, nothing else (not billing, not other settings). It doesn't expire. If it leaks, delete it at https://dash.cloudflare.com/profile/api-tokens and make a new one (run the script again; step 4 is the only one needed).
 - `FEEDBACK_ADMIN_TOKEN`: the feedback key, for reading reports at the `/admin` page. Kept in the Mac's Keychain as "Clean Page feedback key" (Keychain Access > search "Clean Page feedback" > Show password). To change it: delete that Keychain item, run the script (step 5 makes a new key), then run the Feedback server workflow.
 
 The free Workers plan allows 100,000 requests a day; a free D1 database can hold up to 500 MB. A report's page photo is at most 1.9 MB, so the database holds a few hundred reports with photos; delete the photos of reports marked Done now and then (below). If it ever fills, upgrade to Workers Paid (10 GB per database) or delete old reports from the D1 console (Storage & Databases > D1 > `clean-page-feedback` > Console), e.g. `DELETE FROM pictures WHERE report_id IN (SELECT id FROM reports WHERE status = 'done');`.
