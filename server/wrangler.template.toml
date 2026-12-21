@@ -1,0 +1,19 @@
+# Clean Page feedback server on Cloudflare Workers. The deploy workflow (.github/workflows/feedback-server.yml)
+# turns this template into wrangler.toml, filling in the database's ID; don't deploy this file by hand.
+name = "clean-page-feedback"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "clean-page-feedback"
+database_id = "DATABASE_ID"
+migrations_dir = "migrations"
+
+# Once a day: forget the flood counters older than a day.
+[triggers]
+crons = ["17 9 * * *"]
+
+[observability]
+enabled = false

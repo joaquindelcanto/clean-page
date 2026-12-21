@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 17, 2026 (Clean Page Dev: the Mac development build, `mac-dev.yml`; dashboard refreshed every 3 hours; pre-filled release form; desktop apps keep their own copy of each photo).
+Last updated: December 21, 2026 (Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
 
 ---
 
@@ -21,8 +21,9 @@ Last updated: December 17, 2026 (Clean Page Dev: the Mac development build, `mac
 | iPhone/iPad app, testers | App Store Connect: https://appstoreconnect.apple.com (app "Clean Page", bundle ID `app.cleanpage.CleanPage`), TestFlight tab |
 | Privacy policy (linked from App Store Connect) | https://github.com/joaquindelcanto/clean-page/blob/main/PRIVACY.md (the file `PRIVACY.md`; update it, and its date, if the apps ever collect or send anything new) |
 | Technical notes on the app itself | `docs/HANDOFF.md` (how the image processing and interface work, history of decisions) |
+| Feedback reports (Send Feedback) | A small program and database on Cloudflare, in Joaquin's Cloudflare account: https://dash.cloudflare.com > Workers & Pages > `clean-page-feedback` (database: Storage & Databases > D1 > `clean-page-feedback`). Reports are read at the server's `/admin` page with the feedback key. Code in `server/`. |
 
-Folders: `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `iOS/` (the iPhone/iPad app; `iOS/project.yml` describes its Xcode project), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
+Folders: `server/` (the feedback server: `src/worker.js`, the database's tables in `migrations/`), `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `iOS/` (the iPhone/iPad app; `iOS/project.yml` describes its Xcode project), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
 
 ## 2. Building on your own Mac
 
@@ -40,7 +41,7 @@ The Windows and Ubuntu versions are built only by GitHub (section 3); you don't 
 
 ## 3. Automatic builds (GitHub Actions)
 
-Five workflows in `.github/workflows/`:
+Seven workflows in `.github/workflows/`:
 
 - **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. It uses no secrets.
 - **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log. It uses no secrets.
@@ -48,6 +49,7 @@ Five workflows in `.github/workflows/`:
 - **`mac-dev.yml`** builds "Clean Page Dev", the development version of the Mac app, after every change to the Mac app or the shared engine on `main` (or by hand: Actions > Mac dev build > Run workflow). It is signed and notarized like a release, with the same secrets, and published to the rolling `dev` pre-release (section 4b). It never runs for pull requests.
 - **`ios.yml`** builds the iPhone/iPad app for Apple's simulator on every change to its code (or to `Core/` or `Shared/`). Started by hand (Actions > Build iPhone and iPad app > Run workflow, tick "screenshots") it also runs the app in iPhone 13 mini and 12.9-inch iPad Pro simulators and prints pictures of its screens into the log. It signs nothing and uses no secrets.
 - **`ios-release.yml`** builds the iPhone/iPad app, signs it and uploads it to TestFlight (section 4a).
+- **`feedback-server.yml`** puts the feedback server (`server/`) on Cloudflare whenever it changes on `main`, or by hand (Actions > Feedback server > Run workflow): it makes the database if needed, updates its tables, uploads the program, gives it the feedback key, and checks it answers (the last lines of the log show its address). It does nothing until the three Cloudflare secrets are set (6.7), and never runs for pull requests.
 
 The Mac jobs run on GitHub's Intel Macs (`macos-15-intel`), because its Apple Silicon machines were often fully booked in December 2026. The app is built for both kinds of Mac either way. **GitHub expects to offer Intel machines until about August 2027:** before then, change `macos-15-intel` to `macos-15` (or a newer label) in `build.yml` and `release.yml`. The Windows and Ubuntu jobs run on `windows-latest` and `ubuntu-24.04`. The iPhone/iPad jobs run on `macos-26-intel` (Xcode 26 or newer is required for App Store Connect uploads) and download XcodeGen (version in the workflows' `XCODEGEN` line). Builds cost nothing because the repository is public.
 
@@ -154,15 +156,26 @@ None of these values are in the repository. GitHub secrets can be replaced but n
 
 No credentials. The Windows .exe is not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time (More info > Run anyway); `Read Me First.txt` explains this. Ways to remove the warning later: publish in the Microsoft Store (one-time developer registration fee; the Store signs the app), or buy a code-signing service such as Microsoft's Trusted Signing (monthly fee). Either would add a credential to this section. The Ubuntu .deb is not signed either, which is normal for a package downloaded from a website.
 
+### 6.7 Cloudflare (feedback server)
+
+Three GitHub secrets, set with `macOS/Set Up Feedback.command`:
+- `CLOUDFLARE_ACCOUNT_ID`: which Cloudflare account (not very secret, kept there anyway).
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token from the "Edit Cloudflare Workers" template plus Account > D1 > Edit. It can change Workers and databases in the account, nothing else (not billing, not other settings). It doesn't expire. If it leaks, delete it at https://dash.cloudflare.com/profile/api-tokens and make a new one (run the script again; step 4 is the only one needed).
+- `FEEDBACK_ADMIN_TOKEN`: the feedback key, for reading reports at the `/admin` page. Kept in the Mac's Keychain as "Clean Page feedback key" (Keychain Access > search "Clean Page feedback" > Show password). To change it: delete that Keychain item, run the script (step 5 makes a new key), then run the Feedback server workflow.
+
+The free Workers plan allows 100,000 requests a day and 5 GB of database storage, far more than feedback needs. Each report with a picture is at most about 2 MB. If the database ever fills, delete old reports from the D1 console (Storage & Databases > D1 > `clean-page-feedback` > Console), e.g. `DELETE FROM pictures WHERE report_id IN (SELECT id FROM reports WHERE status = 'done');`.
+
 ### 6.6 Accounts
 
 - **GitHub account** (joaquindelcanto): whoever controls it can publish updates to everyone. Keep two-factor sign-in on. The Claude GitHub App has access to this repository only; remove it under GitHub Settings > Applications if no longer wanted.
 - **Apple ID / Apple Developer Program**: keep two-factor sign-in on.
+- **Cloudflare account** (feedback server): keep two-step verification on. Whoever controls it can read feedback reports.
 
 To add or replace secrets: repository Settings > Secrets and variables > Actions. Use the setup scripts, which move each value from the Mac to GitHub without showing it or saving it in the project:
 - `macOS/Set Up Updates.command`: the update key.
 - `macOS/Set Up Apple Signing.command`: the five Apple signing secrets.
 - `iOS/Set Up TestFlight.command`: the app's identifier, the app in App Store Connect, and the three TestFlight secrets.
+- `macOS/Set Up Feedback.command`: the three Cloudflare secrets for the feedback server.
 
 ## 7. Backups (do this once)
 
@@ -179,7 +192,8 @@ To add or replace secrets: repository Settings > Secrets and variables > Actions
 | When Apple asks | Accept new agreements at https://developer.apple.com/account (and App Store Connect). | Certificate creation, notarization and TestFlight uploads fail until accepted. |
 | Before the certificate expires | Replace the Developer ID certificate (6.2). | Releases fail at signing. |
 | Before about August 2027 | Move both workflows off `macos-15-intel` (section 3). | Builds stop starting. |
-| Now and then | Update Sparkle (section 5) and the actions used in the workflows (`actions/checkout`, `actions/upload-artifact`). | Eventually, GitHub warnings or failing builds. |
+| Now and then | Update Sparkle (section 5) and the actions used in the workflows (`actions/checkout`, `actions/upload-artifact`, `actions/setup-node`). | Eventually, GitHub warnings or failing builds. |
+| Now and then (Cloudflare's tool) | `feedback-server.yml` installs Wrangler 4 (`wrangler@4`). When Cloudflare moves to Wrangler 5, change that line and check the workflow still runs. The server's `compatibility_date` (in `server/wrangler.template.toml`) can stay as it is. | Eventually, the deploy step fails; the running server keeps working. |
 | After changing your Apple ID password | New app-specific password (6.3). | Notarization fails. |
 | Before November 2028 | Move the Windows and Ubuntu apps to the next long-term .NET (change `net10.0` in the three `desktop/*/*.csproj` files and `10.0.x` in `desktop.yml` and `release.yml`). .NET 10 gets security fixes until November 2028. | Builds keep working, but without security fixes. |
 | At least every 90 days while friends are testing | Send a new TestFlight build (section 4a). | Testers can no longer open the app. |

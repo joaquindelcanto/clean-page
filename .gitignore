@@ -45,3 +45,9 @@ desktop/out/
 # iPhone/iPad: generated from iOS/project.yml by XcodeGen
 iOS/CleanPage.xcodeproj/
 iOS/Info.plist
+
+# Feedback server: made by the deploy workflow from wrangler.template.toml
+server/wrangler.toml
+server/node_modules/
+server/.wrangler/
+server/.dev.vars
