@@ -27,6 +27,19 @@ protocol BookPageItem: AnyObject {
     var settings: PhotoSettings { get set }
 }
 
+extension BookPageItem {
+    var isReceived: Bool { receivedInfo != nil }
+}
+
+/// One page of a book being sent, as the background work needs it.
+private struct SendJob {
+    var record: ProjectRecord
+    var url: URL
+    var fingerprint: String
+    var isReceived: Bool
+    var signature: Signature?
+}
+
 /// What an app's model provides so books work in it.
 protocol BookLibrary: AnyObject {
     associatedtype Page: BookPageItem
@@ -204,10 +217,9 @@ extension BookLibrary {
     func makeBookFile(_ bookID: UUID, forOthers: Bool, done: @escaping (URL?, String) -> Void) {
         guard let book = book(bookID) else { return }
         let pages: [Page] = pageItems(of: book)
-        struct Job { var item: Page; var record: ProjectRecord; var url: URL; var fingerprint: String; var signature: Signature? }
-        let jobs: [Job] = pages.map { item in
-            Job(item: item, record: item.record, url: item.url, fingerprint: fingerprint(item),
-                signature: item.isReceived ? nil : Signature.make(details: item.details))
+        let jobs: [SendJob] = pages.map { item in
+            SendJob(record: item.record, url: item.url, fingerprint: fingerprint(item), isReceived: item.isReceived,
+                    signature: item.isReceived ? nil : Signature.make(details: item.details))
         }
         let sender = BookSender(name: ArtistProfile.current.name, library: Library.id)
         let device: String = deviceName
@@ -226,12 +238,12 @@ extension BookLibrary {
                 prints[r.id] = job.fingerprint
                 if !forOthers {
                     files[r.id] = job.url
-                    entries.append(BookFile.Page(id: r.id, kind: job.item.isReceived ? .picture : .original, record: r,
+                    entries.append(BookFile.Page(id: r.id, kind: job.isReceived ? .picture : .original, record: r,
                                                  fileName: r.originalFileName ?? "original.jpg", fingerprint: job.fingerprint))
                     continue
                 }
                 // for someone else: the finished picture, and nothing private
-                var picture: URL? = job.item.isReceived ? job.url : nil
+                var picture: URL? = job.isReceived ? job.url : nil
                 if picture == nil, let s = PageSession(url: job.url, quad: r.quad, rotation: r.rotation) {
                     let folder = dir.appendingPathComponent(r.id.uuidString, isDirectory: true)
                     let spec: PrintSpec? = usePrint && r.settings.printSpec.isValid ? r.settings.printSpec : nil
