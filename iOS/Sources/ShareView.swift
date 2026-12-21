@@ -22,6 +22,7 @@ struct ShareView: View {
                     if model.sharePrint {
                         row("Also as PDF", "For a printer or print shop", model.shareFiles?.pdf, $model.sharePDF)
                     }
+                    row("Original photo", "Exactly as it was taken, named “[ORIGINAL] …”", model.shareFiles?.original, $model.shareOriginal)
                 } footer: {
                     Text(totalText)
                         .monospacedDigit()

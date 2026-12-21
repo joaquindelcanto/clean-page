@@ -114,16 +114,30 @@ public static class Feedback
 
     static void TryDelete(string file) { try { File.Delete(file); } catch { } }
 
-    /// A small JPEG of a photo (longest side 1600, then smaller if needed) for attaching to a report.
-    public static byte[]? SmallPicture(IImageCodec codec, string path)
+    /// A page's photo as a JPEG for a problem report: as large as fits the server's limit (1.85 MB), so the problem
+    /// can be recreated from it with the page's settings.
+    public static byte[]? PagePhoto(IImageCodec codec, string path)
     {
-        foreach (var (side, quality) in new[] { (1600, 72), (1200, 65), (900, 60) })
+        foreach (var (side, quality) in new[] { (4000, 85), (3200, 82), (2600, 80), (2000, 78), (1400, 72), (900, 60) })
         {
             var image = codec.Thumbnail(path, side);
             if (image == null) return null;
             var jpeg = codec.EncodeJpeg(image, quality);
-            if (jpeg.Length <= 700 * 1024) return jpeg;
+            if (jpeg.Length <= 1_850_000) return jpeg;
         }
         return null;
+    }
+
+    /// A page's corners, rotation and adjustments, and its photo's size, as text: with the photo, enough to recreate
+    /// exactly what the person sees. No name, description or notes.
+    public static string PageSettings(PhotoItem page)
+    {
+        var all = JsonNode.Parse(page.Record.ToJson())!.AsObject();
+        var o = new JsonObject { ["rotation"] = page.Rotation, ["settings"] = all["settings"]?.DeepClone() };
+        if (all["quad"] is { } q) o["corners"] = q.DeepClone();
+        long bytes = 0;
+        try { bytes = new FileInfo(page.Path).Length; } catch { }
+        o["photo"] = Path.GetExtension(page.Path).TrimStart('.').ToUpperInvariant() + ", " + bytes / 1024 + " KB";
+        return "Page settings:\n" + o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 }

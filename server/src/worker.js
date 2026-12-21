@@ -12,7 +12,7 @@
 const KINDS = new Set(["bug", "idea", "question", "other"]);
 const STATUSES = new Set(["new", "seen", "done"]);
 const MAX_BODY = 3 * 1024 * 1024;          // the whole request
-const MAX_PICTURE = 768 * 1024;            // a page picture, after decoding (a free D1 database holds 500 MB)
+const MAX_PICTURE = 1900000;               // a page photo, after decoding (a D1 row holds at most 2,000,000 bytes)
 const PER_HOUR = 20;                       // reports from one sender in an hour
 
 export default {

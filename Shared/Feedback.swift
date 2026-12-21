@@ -190,10 +190,11 @@ enum Feedback {
 
     // MARK: picture
 
-    /// A small JPEG of a photo (longest side 1600, then smaller if needed) for attaching to a report.
-    static func smallPicture(_ url: URL) -> Data? {
+    /// A page's photo as a JPEG for a problem report: as large as fits the server's limit (1.85 MB), so the problem
+    /// can be recreated from it with the page's settings.
+    static func pagePhoto(_ url: URL) -> Data? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        for (side, quality) in [(1600, 0.72), (1200, 0.65), (900, 0.6)] {
+        for (side, quality) in [(4000, 0.85), (3200, 0.82), (2600, 0.8), (2000, 0.78), (1400, 0.72), (900, 0.6)] {
             let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                             kCGImageSourceCreateThumbnailWithTransform: true,
                                             kCGImageSourceThumbnailMaxPixelSize: side]
@@ -202,9 +203,33 @@ enum Feedback {
             guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
             CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
             guard CGImageDestinationFinalize(dest) else { return nil }
-            if data.length <= 700 * 1024 { return data as Data }
+            if data.length <= 1_850_000 { return data as Data }
         }
         return nil
+    }
+
+    /// A page's corners, rotation and adjustments, and its photo's size, as text: with the photo, enough to recreate
+    /// exactly what the person sees. No name, description or notes.
+    static func pageSettings(_ r: ProjectRecord, photo: URL) -> String {
+        struct Settings: Encodable {
+            var rotation: Int
+            var corners: [[Double]]?
+            var settings: PhotoSettings
+            var photo: String
+        }
+        var size = ""
+        if let source = CGImageSourceCreateWithURL(photo as CFURL, nil),
+           let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            let w = p[kCGImagePropertyPixelWidth] as? Int ?? 0, h = p[kCGImagePropertyPixelHeight] as? Int ?? 0
+            let o = p[kCGImagePropertyOrientation] as? Int ?? 1
+            size = String(w) + " × " + String(h) + " pixels, orientation " + String(o)
+        }
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: photo.path)[.size] as? NSNumber)?.intValue ?? 0
+        let s = Settings(rotation: r.rotation, corners: r.quad.map { $0.map { [Double($0.x), Double($0.y)] } }, settings: r.settings,
+                         photo: photo.pathExtension.uppercased() + ", " + String(bytes / 1024) + " KB, " + size)
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return "Page settings:\n" + ((try? e.encode(s)).map { String(decoding: $0, as: UTF8.self) } ?? "")
     }
 }
 

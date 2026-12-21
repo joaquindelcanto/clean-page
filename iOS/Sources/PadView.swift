@@ -229,6 +229,8 @@ private struct PadEditor: View {
                 .frame(maxWidth: 520)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: { Image(systemName: "exclamationmark.bubble") }
+                    .accessibilityLabel("Report a problem with this page")
                 Button { model.rotateSelected() } label: { Image(systemName: "rotate.left") }
                     .accessibilityLabel("Rotate left a quarter turn")
                     .disabled(!model.hasSession)

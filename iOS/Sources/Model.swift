@@ -188,6 +188,7 @@ final class AppModel: ObservableObject {
     @Published var sharePNG: Bool { didSet { UserDefaults.standard.set(sharePNG, forKey: "sharePNG") } }
     @Published var sharePrint: Bool { didSet { UserDefaults.standard.set(sharePrint, forKey: "sharePrint") } }
     @Published var sharePDF: Bool { didSet { UserDefaults.standard.set(sharePDF, forKey: "sharePDF") } }
+    @Published var shareOriginal: Bool { didSet { UserDefaults.standard.set(shareOriginal, forKey: "shareOriginal") } }
     @Published var autoCapture: Bool { didSet { UserDefaults.standard.set(autoCapture, forKey: "autoCapture") } }
 
     private let work = DispatchQueue(label: "cleanpage.work", qos: .userInitiated)
@@ -206,6 +207,7 @@ final class AppModel: ObservableObject {
         sharePNG = flag("sharePNG", false)
         sharePrint = flag("sharePrint", false)
         sharePDF = flag("sharePDF", false)
+        shareOriginal = flag("shareOriginal", false)
         autoCapture = flag("autoCapture", true)
         loadSavedProjects()
         books = BookStore.shared.load()
@@ -707,7 +709,7 @@ final class AppModel: ObservableObject {
     // MARK: sharing and saving
 
     var shareCount: Int {
-        [shareMain, shareInstagram, sharePNG, sharePrint, sharePrint && sharePDF].filter { $0 }.count
+        [shareMain, shareInstagram, sharePNG, sharePrint, sharePrint && sharePDF, shareOriginal].filter { $0 }.count
     }
 
     /// Every kind of picture the Share screen offers for the open page, made when it opens so each one's size can be
@@ -735,11 +737,12 @@ final class AppModel: ObservableObject {
                 if let s = current ?? PageSession(url: url, quad: quad, rotation: rotation),
                    let written = Engine.export(s, settings: settings, source: url, name: name, folder: folder,
                                                instagram: true, png: true, print: print, printPDF: print != nil,
-                                               details: details, signature: signature) {
+                                               original: .prefixed, details: details, signature: signature) {
                     for (i, file) in written.enumerated() {
                         let f = ShareFile(file)
                         let ext = file.pathExtension.lowercased()
                         if i == 0 { made.main = f }                                 // the cleaned JPEG is always first
+                        else if file.lastPathComponent.hasPrefix("[ORIGINAL] ") { made.original = f }   // the photo as taken
                         else if ext == "pdf" { made.pdf = f }
                         else if ext == "png" { made.png = f }
                         else if file.lastPathComponent.hasSuffix(" 3x4 IG.jpg") { made.instagram = f }
@@ -759,7 +762,7 @@ final class AppModel: ObservableObject {
     var chosenShareFiles: [ShareFile] {
         guard let f = shareFiles else { return [] }
         return [shareMain ? f.main : nil, shareInstagram ? f.instagram : nil, sharePNG ? f.png : nil,
-                sharePrint ? f.print : nil, sharePrint && sharePDF ? f.pdf : nil].compactMap { $0 }
+                sharePrint ? f.print : nil, sharePrint && sharePDF ? f.pdf : nil, shareOriginal ? f.original : nil].compactMap { $0 }
     }
 
 }
@@ -794,4 +797,5 @@ struct ShareFiles {
     var png: ShareFile?
     var print: ShareFile?
     var pdf: ShareFile?
+    var original: ShareFile?           // the photo exactly as it was taken (Dec 21)
 }

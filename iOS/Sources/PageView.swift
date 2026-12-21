@@ -88,6 +88,9 @@ private struct PhonePage: View {
                     Button { showDetails = true } label: { Image(systemName: "info.circle") }
                         .accessibilityLabel("Name and details")
                     Spacer()
+                    Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: { Image(systemName: "exclamationmark.bubble") }
+                        .accessibilityLabel("Report a problem with this page")
+                    Spacer()
                     Button { model.requestRemove([item.id]) } label: { Image(systemName: "trash") }
                         .accessibilityLabel("Remove page")
                 }
@@ -126,6 +129,9 @@ private struct PhonePage: View {
         Menu {
             Button { showDetails = true } label: { Label("Name and Details…", systemImage: "pencil") }
             Button { model.resetSettings() } label: { Label("Reset Adjustments", systemImage: "arrow.counterclockwise") }
+            Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
+                Label("Report a Problem with This Page…", systemImage: "exclamationmark.bubble")
+            }
             if model.items.count > 1 {
                 Button { model.applyToAll() } label: { Label("Use These Settings for All Pages", systemImage: "square.on.square") }
             }

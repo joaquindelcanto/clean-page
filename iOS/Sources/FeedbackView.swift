@@ -68,7 +68,13 @@ struct FeedbackView: View {
                         LabeledContent(line.label, value: line.value)
                     }
                     if let page {
-                        Toggle("Picture of “" + page.name + "”", isOn: $includePicture)
+                        Toggle(isOn: $includePicture) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("“" + page.name + "”: photo and settings")
+                                Text("The photo as taken, and its corners and adjustments, so the problem can be recreated")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     if !problems.isEmpty {
                         Toggle("Recent problems (" + String(problems.count) + ")", isOn: $includeLog)
@@ -84,7 +90,7 @@ struct FeedbackView: View {
                     Text("Sent with your message")
                 } footer: {
                     Text("Nothing else is sent: no other pages, photos, names or notes. "
-                         + (page != nil ? "The picture is the page's photo, made smaller. " : "")
+                         + (page != nil ? "The photo is sent at up to 1.8 MB. " : "")
                          + "Recent problems list what went wrong in Clean Page, without file or page names.")
                 }
             }
@@ -125,8 +131,10 @@ struct FeedbackView: View {
             + "\nLanguage: " + (Locale.preferredLanguages.first ?? "")
         if includeLog { r.log = problems.joined(separator: "\n") }
         let photo: URL? = includePicture ? page?.url : nil
+        let pageRecord: ProjectRecord? = includePicture ? page?.record : nil
         DispatchQueue.global(qos: .userInitiated).async {
-            if let photo, let data = Feedback.smallPicture(photo) { r.picture = data.base64EncodedString() }
+            if let photo, let data = Feedback.pagePhoto(photo) { r.picture = data.base64EncodedString() }
+            if let photo, let record = pageRecord { r.details += "\n\n" + Feedback.pageSettings(record, photo: photo) }
             let saved = Feedback.save(r)
             DispatchQueue.main.async {
                 guard saved else {

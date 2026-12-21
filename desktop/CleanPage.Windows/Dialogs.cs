@@ -347,7 +347,7 @@ public sealed class FeedbackDialog : Window
         };
         var contact = new TextBox { Padding = new Thickness(8, 5, 8, 6) };
         var contactNote = Text("Only if you'd like a reply.", 12, true);
-        var picture = new CheckBox { Content = page != null ? "Picture of “" + page.Name + "” (its photo, made smaller)" : "", IsChecked = page != null };
+        var picture = new CheckBox { Content = page != null ? "“" + page.Name + "”: its photo as taken (up to 1.8 MB), corners and adjustments" : "", IsChecked = page != null };
         picture.Visibility = page != null ? Visibility.Visible : Visibility.Collapsed;
         var log = new CheckBox { Content = "Recent problems (" + problems.Count + ")", IsChecked = true };
         log.Visibility = problems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -392,7 +392,8 @@ public sealed class FeedbackDialog : Window
             string? photo = picture.IsChecked == true ? page?.Path : null;
             bool saved = await Task.Run(() =>
             {
-                if (photo != null && Feedback.SmallPicture(model.Codec, photo) is { } jpeg) r.Picture = Convert.ToBase64String(jpeg);
+                if (photo != null && Feedback.PagePhoto(model.Codec, photo) is { } jpeg) r.Picture = Convert.ToBase64String(jpeg);
+                if (photo != null && page != null) r.Details += "\n\n" + Feedback.PageSettings(page);
                 return Feedback.Save(r);
             });
             if (!saved)

@@ -253,6 +253,7 @@ struct Sidebar: View {
 }
 
 struct PhotoRow: View {
+    @EnvironmentObject var model: AppModel
     @ObservedObject var item: PhotoItem
     let onRemove: () -> Void
     var onShare: () -> Void = {}
@@ -307,6 +308,7 @@ struct PhotoRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Share / Export…", action: onShare)
+            Button("Report a Problem with This Page…") { model.feedbackFor = FeedbackTarget(page: item.id) }
             Button("Remove from List", action: onRemove)
         }
     }
@@ -782,7 +784,7 @@ struct FeedbackSheet: View {
                         }
                     }
                     if let page {
-                        Toggle("Picture of “" + page.name + "” (its photo, made smaller)", isOn: $includePicture)
+                        Toggle("“" + page.name + "”: its photo as taken (up to 1.8 MB), corners and adjustments", isOn: $includePicture)
                     }
                     if !problems.isEmpty {
                         HStack {
@@ -843,8 +845,10 @@ struct FeedbackSheet: View {
         r.details = "Pages: " + String(model.items.count) + "\nLanguage: " + (Locale.preferredLanguages.first ?? "")
         if includeLog { r.log = problems.joined(separator: "\n") }
         let photo: URL? = includePicture ? page?.url : nil
+        let pageRecord: ProjectRecord? = includePicture ? page?.record : nil
         DispatchQueue.global(qos: .userInitiated).async {
-            if let photo, let data = Feedback.smallPicture(photo) { r.picture = data.base64EncodedString() }
+            if let photo, let data = Feedback.pagePhoto(photo) { r.picture = data.base64EncodedString() }
+            if let photo, let record = pageRecord { r.details += "\n\n" + Feedback.pageSettings(record, photo: photo) }
             let saved = Feedback.save(r)
             DispatchQueue.main.async {
                 guard saved else {
