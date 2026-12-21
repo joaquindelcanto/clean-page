@@ -365,6 +365,26 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     free(rh);
     for (size_t i = 0; i < N; i++) if (Y[i] >= thr) M[i] = 0;
     minmax(M, wr, hr, 1, 3, 0);
+    /* A pale, even wash of colour (light pastel or paint) can pass the tests above: it is smooth and matches its
+       own surroundings. Paper takes the colour of the light falling on it, which changes only gradually across
+       the page, so a "paper" pixel whose colour (the balance of its channels) differs from the paper around it is
+       artwork, not paper (user, Dec 21: a light pink sky whitened in one spot). Twice, as the first reference
+       can still include some of the wash. */
+    {
+        float *ref = (float *)malloc(sizeof(float) * N * 4);
+        for (int it = 0; it < 2; it++) {
+            for (size_t i = 0; i < N; i++) { float m = M[i]; ref[4 * i] = den[3 * i] * m; ref[4 * i + 1] = den[3 * i + 1] * m; ref[4 * i + 2] = den[3 * i + 2] * m; ref[4 * i + 3] = m; }
+            gauss_blur(ref, wr, hr, 4, 0.08f * n);
+            for (size_t i = 0; i < N; i++) {
+                if (M[i] <= 0 || ref[4 * i + 3] < 1e-3f) continue;
+                float q[3];
+                for (int c = 0; c < 3; c++) q[c] = (den[3 * i + c] + 1e-4f) / (ref[4 * i + c] / ref[4 * i + 3] + 1e-4f);
+                float rg = logf(q[0] / q[1]), bg = logf(q[2] / q[1]);
+                if (fabsf(rg) > 0.10f || fabsf(bg) > 0.10f) M[i] = 0;
+            }
+        }
+        free(ref);
+    }
     free(Y); free(mu); free(m2); free(closed);
 
     /* typical paper colour (fallback where no paper is near) */
