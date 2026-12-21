@@ -264,6 +264,9 @@ final class AppModel: ObservableObject {
             self.selection = id
             switch d.string(forKey: "CPScreen") ?? "" {
             case "share": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showShare = true }
+            case "feedback":
+                ProblemLog.note("Couldn't open a page's photo")          // an example entry for the screenshot
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.feedbackFor = FeedbackTarget(page: id) }
             case "signed":
                 // a made-up artist, so the share screen shows what goes into the files (never the owner's details:
                 // the build logs are public)
