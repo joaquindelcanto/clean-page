@@ -34,9 +34,9 @@ struct FeedbackReport: Codable {
     var device: String = ""
     var details: String = ""
     var log: String = ""            // recent problems, only if they leave that on
-    var picture: String?            // a small JPEG of a page, base64, only if they choose one
+    var pictures: [String: String]? // the page as they saw it, base64, only if they choose it: original, cleaned, transparent
 
-    enum CodingKeys: String, CodingKey { case id, kind, message, contact, platform, version, os, device, details, log, picture }
+    enum CodingKeys: String, CodingKey { case id, kind, message, contact, platform, version, os, device, details, log, pictures }
 
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: CodingKeys.self)
@@ -50,7 +50,7 @@ struct FeedbackReport: Codable {
         try c.encode(device, forKey: .device)
         try c.encode(details, forKey: .details)
         try c.encode(log, forKey: .log)
-        try c.encodeIfPresent(picture, forKey: .picture)
+        try c.encodeIfPresent(pictures, forKey: .pictures)
     }
 
     init(kind: Kind, message: String) {
@@ -70,7 +70,7 @@ struct FeedbackReport: Codable {
         device = (try? c.decode(String.self, forKey: .device)) ?? ""
         details = (try? c.decode(String.self, forKey: .details)) ?? ""
         log = (try? c.decode(String.self, forKey: .log)) ?? ""
-        picture = try? c.decodeIfPresent(String.self, forKey: .picture)
+        pictures = try? c.decodeIfPresent([String: String].self, forKey: .pictures)
     }
 }
 
@@ -190,18 +190,37 @@ enum Feedback {
 
     // MARK: picture
 
-    /// A page's photo as a JPEG for a problem report: as large as fits the server's limit (1.85 MB), so the problem
-    /// can be recreated from it with the page's settings.
-    static func pagePhoto(_ url: URL) -> Data? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        for (side, quality) in [(4000, 0.85), (3200, 0.82), (2600, 0.8), (2000, 0.78), (1400, 0.72), (900, 0.6)] {
-            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                            kCGImageSourceCreateThumbnailWithTransform: true,
-                                            kCGImageSourceThumbnailMaxPixelSize: side]
-            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+    /// The page as the person saw it, for a problem report (Dec 21): the photo turned as in the app ("original", as
+    /// large as fits 1.85 MB), the cleaned picture the screen showed ("cleaned") and the same with the paper
+    /// removed ("transparent"). Base64, by kind. Done in the background; it renders the page.
+    static func pagePictures(_ r: ProjectRecord, photo: URL) -> [String: String] {
+        var out: [String: String] = [:]
+        guard let s = PageSession(url: photo, quad: r.quad, rotation: r.rotation) else {
+            if let d = encode(Engine.loadCI(photo, rotation: r.rotation).flatMap { Engine.rasterize($0, maxSide: 4000)?.cgImage() },
+                              png: false, sides: [4000, 3200, 2600, 2000, 1400]) { out["original"] = d.base64EncodedString() }
+            return out
+        }
+        autoreleasepool {
+            if let d = encode(s.originalFull(), png: false, sides: [4000, 3200, 2600, 2000, 1400, 900]) { out["original"] = d.base64EncodedString() }
+            if let main = Engine.render(s, settings: r.settings, full: false, output: .main) {
+                if let d = encode(main.cgImage(), png: false, sides: [2400, 1600, 1000]) { out["cleaned"] = d.base64EncodedString() }
+                cp_white_to_alpha(main.ptr, Int32(main.width), Int32(main.height), Int32(main.stride))
+                if let d = encode(main.cgImage(alpha: true), png: true, sides: [1400, 1000, 700]) { out["transparent"] = d.base64EncodedString() }
+            }
+        }
+        return out
+    }
+
+    /// JPEG (or PNG) bytes of an image, at the first of `sides` (longest side) that fits 1.85 MB.
+    private static func encode(_ image: CGImage?, png: Bool, sides: [Int]) -> Data? {
+        guard let image else { return nil }
+        for (i, side) in sides.enumerated() {
             let data = NSMutableData()
-            guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+            let type: CFString = (png ? UTType.png : UTType.jpeg).identifier as CFString
+            guard let dest = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
+            var options: [CFString: Any] = [kCGImageDestinationImageMaxPixelSize: side]
+            if !png { options[kCGImageDestinationLossyCompressionQuality] = i == 0 ? 0.85 : 0.78 }
+            CGImageDestinationAddImage(dest, image, options as CFDictionary)
             guard CGImageDestinationFinalize(dest) else { return nil }
             if data.length <= 1_850_000 { return data as Data }
         }
@@ -226,7 +245,8 @@ enum Feedback {
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: photo.path)[.size] as? NSNumber)?.intValue ?? 0
         let s = Settings(rotation: r.rotation, corners: r.quad.map { $0.map { [Double($0.x), Double($0.y)] } }, settings: r.settings,
-                         photo: photo.pathExtension.uppercased() + ", " + String(bytes / 1024) + " KB, " + size)
+                         photo: photo.pathExtension.uppercased() + ", " + String(bytes / 1024) + " KB, " + size
+                            + "; the attached original is turned as in the app (rotation quarter turns clockwise from as taken)")
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         return "Page settings:\n" + ((try? e.encode(s)).map { String(decoding: $0, as: UTF8.self) } ?? "")

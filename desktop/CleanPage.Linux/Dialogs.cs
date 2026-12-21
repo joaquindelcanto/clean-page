@@ -453,8 +453,8 @@ public sealed class FeedbackDialog
         var picture = Adw.SwitchRow.New();
         if (page != null)
         {
-            picture.SetTitle(GLib.Markup.EscapeText("“" + page.Name + "”: photo and settings"));
-            picture.SetSubtitle("Its photo as taken (made smaller if over 1.8 MB), with its corners and adjustments");
+            picture.SetTitle(GLib.Markup.EscapeText("“" + page.Name + "”: pictures and settings"));
+            picture.SetSubtitle("The photo, cleaned and transparent pictures as you see them, with the corners and adjustments");
             picture.SetActive(true);
             sentWith.Add(picture);
         }
@@ -505,7 +505,7 @@ public sealed class FeedbackDialog
             string? photo = page != null && picture.GetActive() ? page.Path : null;
             Task.Run(async () =>
             {
-                if (photo != null && Feedback.PagePhoto(model.Codec, photo) is { } jpeg) r.Picture = Convert.ToBase64String(jpeg);
+                if (photo != null && page != null && Feedback.PagePictures(model.Codec, page) is { Count: > 0 } pictures) r.Pictures = pictures;
                 if (photo != null && page != null) r.Details += "\n\n" + Feedback.PageSettings(page);
                 bool saved = Feedback.Save(r);
                 int left = saved ? await Feedback.SendWaitingAsync() : -1;

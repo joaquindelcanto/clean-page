@@ -82,6 +82,17 @@ jobs:
           FEEDBACK_ADMIN_TOKEN: ${{ secrets.FEEDBACK_ADMIN_TOKEN }}
         run: printf '%s' "$FEEDBACK_ADMIN_TOKEN" | npx wrangler secret put ADMIN_TOKEN >/dev/null && echo "Key set."
 
+      - name: Give it the read-only key (for Claude, if set up)
+        if: steps.ready.outputs.go == 'yes'
+        env:
+          FEEDBACK_READ_TOKEN: ${{ secrets.FEEDBACK_READ_TOKEN }}
+        run: |
+          if [ -n "$FEEDBACK_READ_TOKEN" ]; then
+            printf '%s' "$FEEDBACK_READ_TOKEN" | npx wrangler secret put READ_TOKEN >/dev/null && echo "Read-only key set."
+          else
+            echo "No read-only key (FEEDBACK_READ_TOKEN) yet."
+          fi
+
       - name: Check it answers
         if: steps.ready.outputs.go == 'yes'
         run: |

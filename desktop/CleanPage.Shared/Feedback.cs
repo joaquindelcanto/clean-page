@@ -17,7 +17,7 @@ public sealed class FeedbackReport
     public string Contact = "";             // an email address, only if they'd like a reply
     public string Platform = "", Version = "", Os = "", Device = "", Details = "";
     public string Log = "";                 // recent problems, only if they leave that on
-    public string? Picture;                 // a small JPEG of a page, base64, only if they choose one
+    public Dictionary<string, string>? Pictures;   // the page as they saw it, base64: original, cleaned, transparent
 
     public static readonly (string Kind, string Title)[] Kinds =
         { ("bug", "Problem"), ("idea", "Idea"), ("question", "Question"), ("other", "Other") };
@@ -30,7 +30,7 @@ public sealed class FeedbackReport
             ["platform"] = Platform, ["version"] = Version, ["os"] = Os, ["device"] = Device,
             ["details"] = Details, ["log"] = Log,
         };
-        if (Picture != null) o["picture"] = Picture;
+        if (Pictures is { Count: > 0 }) { var p = new JsonObject(); foreach (var (k, v) in Pictures) p[k] = v; o["pictures"] = p; }
         return o.ToJsonString();
     }
 }
@@ -114,18 +114,31 @@ public static class Feedback
 
     static void TryDelete(string file) { try { File.Delete(file); } catch { } }
 
-    /// A page's photo as a JPEG for a problem report: as large as fits the server's limit (1.85 MB), so the problem
-    /// can be recreated from it with the page's settings.
-    public static byte[]? PagePhoto(IImageCodec codec, string path)
+    /// The page as the person saw it, for a problem report (Dec 21): the photo turned as in the app ("original", as
+    /// large as fits 1.85 MB), the cleaned picture the screen showed ("cleaned") and the same with the paper removed
+    /// ("transparent"). Base64, by kind. Renders the page: call in the background.
+    public static Dictionary<string, string> PagePictures(IImageCodec codec, PhotoItem page)
     {
-        foreach (var (side, quality) in new[] { (4000, 85), (3200, 82), (2600, 80), (2000, 78), (1400, 72), (900, 60) })
+        var out_ = new Dictionary<string, string>();
+        using var s = PageSession.Open(codec, page.Path, page.Quad, page.Rotation);
+        if (s == null) return out_;
+        foreach (var side in new[] { 4000, 3200, 2600, 2000, 1400, 900 })
         {
-            var image = codec.Thumbnail(path, side);
-            if (image == null) return null;
-            var jpeg = codec.EncodeJpeg(image, quality);
-            if (jpeg.Length <= 1_850_000) return jpeg;
+            var jpeg = codec.EncodeJpeg(s.Photo.Shrunk(side), side == 4000 ? 85 : 78);
+            if (jpeg.Length <= 1_850_000) { out_["original"] = Convert.ToBase64String(jpeg); break; }
         }
-        return null;
+        if (Engine.Render(s, page.Settings, false, OutputKind.Main) is { } main)
+        {
+            var jpeg = codec.EncodeJpeg(main, 85);
+            if (jpeg.Length <= 1_850_000) out_["cleaned"] = Convert.ToBase64String(jpeg);
+            main.WhiteToAlpha();
+            foreach (var side in new[] { 1400, 1000, 700 })
+            {
+                var png = codec.EncodePng(main.Shrunk(side));
+                if (png.Length <= 1_850_000) { out_["transparent"] = Convert.ToBase64String(png); break; }
+            }
+        }
+        return out_;
     }
 
     /// A page's corners, rotation and adjustments, and its photo's size, as text: with the photo, enough to recreate

@@ -70,8 +70,8 @@ struct FeedbackView: View {
                     if let page {
                         Toggle(isOn: $includePicture) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("“" + page.name + "”: photo and settings")
-                                Text("The photo as taken (made smaller if over 1.8 MB), with its corners and adjustments, so the problem can be recreated")
+                                Text("“" + page.name + "”: pictures and settings")
+                                Text("The photo, the cleaned picture and the transparent one, as you see them, with the corners and adjustments, so the problem can be recreated")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -131,7 +131,10 @@ struct FeedbackView: View {
         let photo: URL? = includePicture ? page?.url : nil
         let pageRecord: ProjectRecord? = includePicture ? page?.record : nil
         DispatchQueue.global(qos: .userInitiated).async {
-            if let photo, let data = Feedback.pagePhoto(photo) { r.picture = data.base64EncodedString() }
+            if let photo, let record = pageRecord {
+                let pictures = Feedback.pagePictures(record, photo: photo)
+                if !pictures.isEmpty { r.pictures = pictures }
+            }
             if let photo, let record = pageRecord { r.details += "\n\n" + Feedback.pageSettings(record, photo: photo) }
             let saved = Feedback.save(r)
             DispatchQueue.main.async {

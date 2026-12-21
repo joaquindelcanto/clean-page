@@ -2,17 +2,19 @@
 // Cloudflare account. No libraries.
 //
 //   POST /v1/reports            a report from the app (anyone; checked, size-limited, flood-limited)
-//   GET  /v1/reports            the reports, newest first (owner only: Authorization: Bearer <ADMIN_TOKEN>)
-//   GET  /v1/reports/<id>/picture   a report's picture (owner only)
+//   GET  /v1/reports            the reports, newest first (owner or reader: Authorization: Bearer <key>)
+//   GET  /v1/reports/<id>/picture/<kind>   a report's picture: original, cleaned or transparent (owner or reader)
 //   POST /v1/reports/<id>/status    {"status": "new" | "seen" | "done"} (owner only)
 //   GET  /admin                 a page for reading reports in a browser (asks for the owner's key)
 //
-// ADMIN_TOKEN is a Worker secret set by the deploy workflow from GitHub's encrypted secrets; it is never in the code.
+// ADMIN_TOKEN (the owner's key) and READ_TOKEN (a read-only key, for Claude to read reports from the owner's Mac)
+// are Worker secrets set by the deploy workflow from GitHub's encrypted secrets; they are never in the code.
 
 const KINDS = new Set(["bug", "idea", "question", "other"]);
 const STATUSES = new Set(["new", "seen", "done"]);
-const MAX_BODY = 3 * 1024 * 1024;          // the whole request
-const MAX_PICTURE = 1900000;               // a page photo, after decoding (a D1 row holds at most 2,000,000 bytes)
+const MAX_BODY = 8 * 1024 * 1024;          // the whole request (three pictures, as base64)
+const MAX_PICTURE = 1900000;               // each picture, after decoding (a D1 row holds at most 2,000,000 bytes)
+const PICTURE_KINDS = { original: "image/jpeg", cleaned: "image/jpeg", transparent: "image/png" };
 const PER_HOUR = 20;                       // reports from one sender in an hour
 
 export default {
@@ -22,8 +24,8 @@ export default {
         try {
             if (path === "/v1/reports" && request.method === "POST") return await receive(request, env);
             if (path === "/v1/reports" && request.method === "GET") return await list(request, env, url);
-            let m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/picture$/);
-            if (m && request.method === "GET") return await picture(request, env, m[1].toLowerCase());
+            let m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/picture(?:\/(original|cleaned|transparent))?$/);
+            if (m && request.method === "GET") return await picture(request, env, m[1].toLowerCase(), m[2] || "original");
             m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/status$/);
             if (m && request.method === "POST") return await setStatus(request, env, m[1].toLowerCase());
             if (path === "/admin" && request.method === "GET") return adminPage();
@@ -60,13 +62,20 @@ async function receive(request, env) {
     const contact = clip(r.contact, 200).trim();
     if (contact && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) return json({ error: "That email address doesn't look right." }, 400);
 
-    let picture = null;
-    if (r.picture) {
-        try { picture = Uint8Array.from(atob(String(r.picture)), (c) => c.charCodeAt(0)); }
-        catch { return json({ error: "The picture couldn't be read." }, 400); }
-        const jpeg = picture.length > 3 && picture[0] === 0xff && picture[1] === 0xd8 && picture[2] === 0xff;
-        if (!jpeg) return json({ error: "The picture must be a JPEG." }, 400);
-        if (picture.length > MAX_PICTURE) return json({ error: "The picture is too large." }, 413);
+    // pictures: {original, cleaned, transparent} as base64; an older app sends one "picture" (the original)
+    const given = Object.assign({}, typeof r.pictures === "object" && r.pictures ? r.pictures : {});
+    if (r.picture && !given.original) given.original = r.picture;
+    const pictures = [];
+    for (const [kind, type] of Object.entries(PICTURE_KINDS)) {
+        if (!given[kind]) continue;
+        let bytes;
+        try { bytes = Uint8Array.from(atob(String(given[kind])), (c) => c.charCodeAt(0)); }
+        catch { return json({ error: "A picture couldn't be read." }, 400); }
+        const jpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        const png = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+        if (type === "image/jpeg" ? !jpeg : !png) return json({ error: "A picture isn't the expected kind of file." }, 400);
+        if (bytes.length > MAX_PICTURE) return json({ error: "A picture is too large." }, 413);
+        pictures.push({ kind, type, bytes });
     }
 
     // flood limit, by a scrambled form of the sender's internet address that changes every day
@@ -84,10 +93,12 @@ async function receive(request, env) {
         env.DB.prepare(`INSERT INTO reports (id, created, kind, message, contact, platform, version, os, device, details, log, has_picture)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
             .bind(id, new Date().toISOString(), kind, message, contact || null, clip(r.platform, 40), clip(r.version, 60),
-                  clip(r.os, 80), clip(r.device, 80), clip(r.details, 4000), clip(r.log, 40000), picture ? 1 : 0),
+                  clip(r.os, 80), clip(r.device, 80), clip(r.details, 8000), clip(r.log, 40000), pictures.length > 0 ? 1 : 0),
         env.DB.prepare("INSERT INTO limits (key, at) VALUES (?, ?)").bind(key, Date.now()),
     ];
-    if (picture) statements.push(env.DB.prepare("INSERT INTO pictures (report_id, data) VALUES (?, ?)").bind(id, picture));
+    for (const p of pictures) {
+        statements.push(env.DB.prepare("INSERT INTO attachments (report_id, kind, type, data) VALUES (?, ?, ?, ?)").bind(id, p.kind, p.type, p.bytes));
+    }
     await env.DB.batch(statements);
     return json({ ok: true, id }, 201);
 }
@@ -95,11 +106,12 @@ async function receive(request, env) {
 // MARK: reading (owner only)
 
 async function list(request, env, url) {
-    if (!(await isOwner(request, env))) return json({ error: "Not allowed." }, 401);
+    if (!(await isOwner(request, env, true))) return json({ error: "Not allowed." }, 401);
     const since = url.searchParams.get("since") || "1970-01-01";
     const status = url.searchParams.get("status");
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || "200"), 1), 500);
-    let q = "SELECT id, created, kind, message, contact, platform, version, os, device, details, log, has_picture, status FROM reports WHERE created >= ?";
+    let q = "SELECT id, created, kind, message, contact, platform, version, os, device, details, log, has_picture, status, " +
+            "(SELECT group_concat(kind) FROM attachments WHERE report_id = reports.id) AS pictures FROM reports WHERE created >= ?";
     const args = [since];
     if (status && STATUSES.has(status)) { q += " AND status = ?"; args.push(status); }
     q += " ORDER BY created DESC LIMIT ?";
@@ -108,11 +120,11 @@ async function list(request, env, url) {
     return json({ reports: rows.results || [] });
 }
 
-async function picture(request, env, id) {
-    if (!(await isOwner(request, env))) return json({ error: "Not allowed." }, 401);
-    const row = await env.DB.prepare("SELECT data FROM pictures WHERE report_id = ?").bind(id).first();
+async function picture(request, env, id, kind) {
+    if (!(await isOwner(request, env, true))) return json({ error: "Not allowed." }, 401);
+    const row = await env.DB.prepare("SELECT type, data FROM attachments WHERE report_id = ? AND kind = ?").bind(id, kind).first();
     if (!row) return text("Not found", 404);
-    return new Response(new Uint8Array(row.data), { headers: { "content-type": "image/jpeg", "cache-control": "private, no-store" } });
+    return new Response(new Uint8Array(row.data), { headers: { "content-type": row.type, "cache-control": "private, no-store" } });
 }
 
 async function setStatus(request, env, id) {
@@ -124,12 +136,18 @@ async function setStatus(request, env, id) {
     return json({ ok: true });
 }
 
-async function isOwner(request, env) {
+/// The owner's key; with `reading`, the read-only key too (it can list reports and see pictures, nothing else).
+async function isOwner(request, env, reading = false) {
     const header = request.headers.get("authorization") || "";
     const given = header.startsWith("Bearer ") ? header.slice(7) : "";
-    const expected = env.ADMIN_TOKEN || "";
-    if (!given || !expected) return false;
-    // compare scrambled forms, so the time taken says nothing about the key
+    if (!given) return false;
+    if (await same(given, env.ADMIN_TOKEN)) return true;
+    return reading && (await same(given, env.READ_TOKEN));
+}
+
+// compares scrambled forms, so the time taken says nothing about the key
+async function same(given, expected) {
+    if (!expected) return false;
     const [a, b] = await Promise.all([sha256(given), sha256(expected)]);
     let diff = 0;
     for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -187,7 +205,11 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .kind { display: inline-block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); margin-right: 6px; }
   .message { white-space: pre-wrap; margin: 8px 0; }
   details { margin-top: 6px; } pre { white-space: pre-wrap; font-size: 12px; background: #8881; padding: 8px; border-radius: 8px; }
-  img { max-width: 100%; border-radius: 8px; margin-top: 8px; }
+  .pics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+  .pics figure { margin: 0; } .pics figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; text-align: center; }
+  .pics img { width: 100%; border-radius: 6px; display: block; cursor: zoom-in; }
+  .checker { background: repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 0 0 / 16px 16px; border-radius: 6px; }
+  body { max-width: 1100px; }
   .done { opacity: .55; }
   #login { max-width: 420px; }
 </style></head><body>
@@ -240,9 +262,21 @@ async function load() {
     if (rep.contact) card.append(el("div", "meta", "Reply to: " + rep.contact));
     if (rep.details) { const d = el("details"); d.append(el("summary", "meta", "Details")); d.append(el("pre", "", rep.details)); card.append(d); }
     if (rep.log) { const d = el("details"); d.append(el("summary", "meta", "Problem log")); d.append(el("pre", "", rep.log)); card.append(d); }
-    if (rep.has_picture) {
-      const b = el("button", "", "Show picture"); const wrap = el("div"); wrap.append(b); card.append(wrap);
-      b.onclick = async () => { const p = await api("/v1/reports/" + rep.id + "/picture"); const img = el("img"); img.src = URL.createObjectURL(await p.blob()); b.replaceWith(img); };
+    const kinds = (rep.pictures || "").split(",").filter(Boolean);
+    if (kinds.length) {
+      // the photo as shown in the app, the cleaned picture and the transparent one, side by side
+      const grid = el("div", "pics");
+      const order = ["original", "cleaned", "transparent"], names = { original: "Original", cleaned: "Cleaned", transparent: "Transparent" };
+      for (const k of order) {
+        if (!kinds.includes(k)) continue;
+        const fig = el("figure"), holder = el("div", k === "transparent" ? "checker" : ""), img = el("img");
+        holder.append(img); fig.append(holder); fig.append(el("figcaption", "", names[k])); grid.append(fig);
+        api("/v1/reports/" + rep.id + "/picture/" + k).then(async (p) => {
+          img.src = URL.createObjectURL(await p.blob());
+          img.onclick = () => window.open(img.src, "_blank");
+        });
+      }
+      card.append(grid);
     }
     const bar = el("div", "bar"); bar.style.marginTop = "10px"; bar.style.marginBottom = "0";
     for (const s of ["new", "seen", "done"]) {

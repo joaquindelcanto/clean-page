@@ -27,9 +27,9 @@ Send Feedback is the one thing that sends anything from Clean Page to its maker,
 - the app's version, the kind of device (for example "iPhone" and its model number) and the system version;
 - how many pages and books you have, and your language setting;
 - if you leave it on, a list of recent problems in Clean Page (what went wrong and when, without file or page names);
-- if you choose to attach it, a smaller copy of one page's photo.
+- if you choose to include the page: its photo, cleaned picture and transparent picture as you see them in the app (each at most about 1.8 MB), and its corners and adjustments.
 
-Reports go to a server run for Clean Page by Cloudflare (a web hosting company) and are read only by Clean Page's maker, to fix problems and improve the app. They are not sold or shared, and they are deleted when no longer needed. To stop floods of reports, the server briefly keeps a scrambled form of the sending internet address (changed daily and deleted within a day), never the address itself. If you can't send it right away (for example, offline), the report waits on your device and is sent the next time Clean Page is online. To ask for a report to be deleted, send another one saying so, with the same email address if you gave one.
+Reports go to a server run for Clean Page by Cloudflare (a web hosting company) and are read only by Clean Page's maker, to fix problems and improve the app. The maker uses an AI assistant (Claude, by Anthropic) to help read and sort reports and fix what they describe. They are not sold or shared, and they are deleted when no longer needed. To stop floods of reports, the server briefly keeps a scrambled form of the sending internet address (changed daily and deleted within a day), never the address itself. If you can't send it right away (for example, offline), the report waits on your device and is sent the next time Clean Page is online. To ask for a report to be deleted, send another one saying so, with the same email address if you gave one.
 
 ## What Clean Page does not do
 

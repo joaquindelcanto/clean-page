@@ -51,3 +51,6 @@ server/wrangler.toml
 server/node_modules/
 server/.wrangler/
 server/.dev.vars
+
+# Feedback reports fetched for Claude, and the read-only key (never committed: see tools/fetch-feedback.sh)
+.feedback/

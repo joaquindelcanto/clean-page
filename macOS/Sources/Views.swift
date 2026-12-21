@@ -784,7 +784,7 @@ struct FeedbackSheet: View {
                         }
                     }
                     if let page {
-                        Toggle("“" + page.name + "”: its photo as taken (made smaller if over 1.8 MB), with its corners and adjustments", isOn: $includePicture)
+                        Toggle("“" + page.name + "”: the photo, cleaned and transparent pictures as you see them, with the corners and adjustments", isOn: $includePicture)
                     }
                     if !problems.isEmpty {
                         HStack {
@@ -847,7 +847,10 @@ struct FeedbackSheet: View {
         let photo: URL? = includePicture ? page?.url : nil
         let pageRecord: ProjectRecord? = includePicture ? page?.record : nil
         DispatchQueue.global(qos: .userInitiated).async {
-            if let photo, let data = Feedback.pagePhoto(photo) { r.picture = data.base64EncodedString() }
+            if let photo, let record = pageRecord {
+                let pictures = Feedback.pagePictures(record, photo: photo)
+                if !pictures.isEmpty { r.pictures = pictures }
+            }
             if let photo, let record = pageRecord { r.details += "\n\n" + Feedback.pageSettings(record, photo: photo) }
             let saved = Feedback.save(r)
             DispatchQueue.main.async {
