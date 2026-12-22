@@ -5,7 +5,9 @@
 //   GET  /v1/reports            the reports, newest first (owner or reader: Authorization: Bearer <key>)
 //   GET  /v1/reports/<id>/picture/<kind>   a report's picture: original, cleaned or transparent (owner or reader)
 //   POST /v1/reports/<id>/status    {"status": "new" | "seen" | "done"} (owner or Claude)
-//   POST /v1/reports/<id>/notes     {"text": "..."}: a note on what was done about it (owner or Claude)
+//   POST /v1/reports/<id>/notes     {"text": "...", "images": [base64, ...]}: a note on what was done about it,
+//                                   with up to four pictures (owner or Claude)
+//   GET  /v1/reports/<id>/notes/<n>/images/<k>   a note's picture (owner or Claude)
 //   DELETE /v1/reports/<id>/notes/<n>   removes a note (owner only)
 //   POST /v1/reports/<id>/replied   {"replied": true | false}: whether the owner has replied to the sender (owner or Claude)
 //   GET  /admin                 a page for reading reports in a browser (asks for the owner's key)
@@ -36,6 +38,8 @@ export default {
             if (m && request.method === "POST") return await addNote(request, env, m[1].toLowerCase());
             m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/notes\/(\d+)$/);
             if (m && request.method === "DELETE") return await removeNote(request, env, m[1].toLowerCase(), Number(m[2]));
+            m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/notes\/(\d+)\/images\/(\d+)$/);
+            if (m && request.method === "GET") return await noteImage(request, env, m[1].toLowerCase(), Number(m[2]), Number(m[3]));
             m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/replied$/);
             if (m && request.method === "POST") return await setReplied(request, env, m[1].toLowerCase());
             if (path === "/admin" && request.method === "GET") return adminPage();
@@ -122,8 +126,9 @@ async function list(request, env, url) {
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || "200"), 1), 500);
     let q = "SELECT id, created, kind, message, contact, platform, version, os, device, details, log, has_picture, status, replied, " +
             "(SELECT group_concat(kind) FROM attachments WHERE report_id = reports.id) AS pictures, " +
-            "(SELECT json_group_array(json_object('id', id, 'created', created, 'author', author, 'text', text)) " +
-            " FROM (SELECT * FROM notes WHERE report_id = reports.id ORDER BY created, id)) AS notes FROM reports WHERE created >= ?";
+            "(SELECT json_group_array(json_object('id', n.id, 'created', n.created, 'author', n.author, 'text', n.text, " +
+            "  'images', json((SELECT json_group_array(i.id) FROM note_images i WHERE i.note_id = n.id)))) " +
+            " FROM (SELECT * FROM notes WHERE report_id = reports.id ORDER BY created, id) n) AS notes FROM reports WHERE created >= ?";
     const args = [since];
     if (status && STATUSES.has(status)) { q += " AND status = ?"; args.push(status); }
     if (url.searchParams.get("reply") === "needed") q += " AND contact != '' AND replied IS NULL";
@@ -155,20 +160,53 @@ async function setStatus(request, env, id) {
 async function addNote(request, env, id) {
     const who = await keyOf(request, env);
     if (!who) return json({ error: "Not allowed." }, 401);
-    const r = await body(request);
+    const r = await body(request, MAX_BODY);
     const text = r && typeof r.text === "string" ? r.text.trim().slice(0, 4000) : "";
     if (!text) return json({ error: "A note needs some text." }, 400);
+    const images = [];
+    for (const given of Array.isArray(r.images) ? r.images.slice(0, 5) : []) {
+        const p = decodePicture(given);
+        if (p.error) return json({ error: p.error }, 400);
+        images.push(p);
+    }
+    if (images.length > 4) return json({ error: "A note can have at most four pictures." }, 400);
     if (!(await env.DB.prepare("SELECT 1 FROM reports WHERE id = ?").bind(id).first())) return json({ error: "No such report." }, 404);
     const count = await env.DB.prepare("SELECT count(*) AS n FROM notes WHERE report_id = ?").bind(id).first();
     if (count && count.n >= 100) return json({ error: "That report has as many notes as it can hold." }, 400);
-    await env.DB.prepare("INSERT INTO notes (report_id, created, author, text) VALUES (?, ?, ?, ?)")
+    const added = await env.DB.prepare("INSERT INTO notes (report_id, created, author, text) VALUES (?, ?, ?, ?)")
         .bind(id, new Date().toISOString(), who, text).run();
-    return json({ ok: true });
+    const note = added.meta && added.meta.last_row_id;
+    if (images.length && note) {
+        await env.DB.batch(images.map((p) => env.DB.prepare("INSERT INTO note_images (note_id, report_id, type, data) VALUES (?, ?, ?, ?)")
+            .bind(note, id, p.type, p.bytes)));
+    }
+    return json({ ok: true, note });
+}
+
+async function noteImage(request, env, id, note, image) {
+    if (!(await isOwner(request, env, true))) return json({ error: "Not allowed." }, 401);
+    const row = await env.DB.prepare("SELECT type, data FROM note_images WHERE id = ? AND note_id = ? AND report_id = ?").bind(image, note, id).first();
+    if (!row) return text("Not found", 404);
+    return new Response(new Uint8Array(row.data), { headers: { "content-type": row.type, "cache-control": "private, no-store" } });
+}
+
+/// A JPEG or PNG sent as base64: {type, bytes}, or {error}.
+function decodePicture(given) {
+    let bytes;
+    try { bytes = Uint8Array.from(atob(String(given)), (c) => c.charCodeAt(0)); } catch { return { error: "A picture couldn't be read." }; }
+    const jpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const png = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    if (!jpeg && !png) return { error: "A picture must be a JPEG or PNG." };
+    if (bytes.length > MAX_PICTURE) return { error: "A picture is too large (at most 1.9 MB)." };
+    return { type: jpeg ? "image/jpeg" : "image/png", bytes };
 }
 
 async function removeNote(request, env, id, note) {
     if (!(await isOwner(request, env))) return json({ error: "Not allowed." }, 401);
-    await env.DB.prepare("DELETE FROM notes WHERE id = ? AND report_id = ?").bind(note, id).run();
+    await env.DB.batch([
+        env.DB.prepare("DELETE FROM note_images WHERE note_id = ? AND report_id = ?").bind(note, id),
+        env.DB.prepare("DELETE FROM notes WHERE id = ? AND report_id = ?").bind(note, id),
+    ]);
     return json({ ok: true });
 }
 
@@ -181,10 +219,12 @@ async function setReplied(request, env, id) {
     return json({ ok: true });
 }
 
-async function body(request) {
+async function body(request, max = 20000) {
     const length = Number(request.headers.get("content-length") || "0");
-    if (length > 20000) return null;
-    try { return await request.json(); } catch { return null; }
+    if (length > max) return null;
+    const t = await request.text();
+    if (t.length > max) return null;
+    try { return JSON.parse(t); } catch { return null; }
 }
 
 /// The owner's key; with `claude`, Claude's key too (it can read reports, set status, add notes and mark them
@@ -279,6 +319,9 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .replied { font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
   .replied button { padding: 3px 10px; font-size: 13px; }
   .needs { color: #d97706; font-weight: 600; }
+  .noteimgs { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; }
+  .noteimgs img { max-height: 160px; max-width: 100%; border-radius: 6px; cursor: zoom-in; border: 1px solid var(--line); }
+  .hint { font-size: 12px; color: var(--muted); }
   #login { max-width: 420px; }
 </style></head><body>
 <h1>Clean Page feedback</h1>
@@ -339,11 +382,17 @@ async function load() {
       } else {
         line.append(el("span", "", "Reply to: " + rep.contact));
         if (rep.status === "done") line.append(el("span", "needs", "· needs a reply"));
+        const write = el("button", "primary", "Write Email");
+        write.title = "Start an email to " + rep.contact + " with what they sent and the notes";
+        write.onclick = () => { window.location.href = mailto(rep); };
+        line.append(write);
         const b = el("button", "", "Mark as Replied");
         b.onclick = () => { if (confirm("Mark as replied to " + rep.contact + "?")) mark(true); };
         line.append(b);
       }
       card.append(line);
+      if (!rep.replied && (rep.notes || []).some((n) => (n.images || []).length))
+        card.append(el("div", "hint", "Emails can't carry pictures by themselves: drag the pictures from the notes below into the email."));
     } else {
       card.append(el("div", "meta", "No email given, so no reply needed."));
     }
@@ -383,6 +432,18 @@ async function load() {
       x.onclick = async () => { if (confirm("Remove this note?")) { await api("/v1/reports/" + rep.id + "/notes/" + n.id, { method: "DELETE" }); load(); } };
       row.append(x);
       notes.append(row);
+      if ((n.images || []).length) {
+        // pictures with the note; drag one into an email to send it
+        const imgs = el("div", "noteimgs");
+        for (const k of n.images) {
+          const img = el("img"); img.alt = "Picture with the note"; imgs.append(img);
+          api("/v1/reports/" + rep.id + "/notes/" + n.id + "/images/" + k).then(async (p) => {
+            img.src = URL.createObjectURL(await p.blob());
+            img.onclick = () => window.open(img.src, "_blank");
+          });
+        }
+        notes.append(imgs);
+      }
     }
     const area = el("textarea"); area.placeholder = "Add a note: what was done, what's left, what you told them…";
     const add = el("button", "primary", "Add Note"); add.style.marginTop = "6px";
@@ -394,6 +455,23 @@ async function load() {
     card.append(notes);
     list.append(card);
   }
+}
+// a new email in the default mail program: to the sender, with what they sent and the notes, to write a reply from
+function mailto(rep) {
+  const when = new Date(rep.created).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  const kinds = { bug: "problem", idea: "idea", question: "question", other: "message" };
+  const lines = ["Hi,", "", "Thank you for writing to us about Clean Page.", "", "", ""];
+  lines.push("---", "What you sent on " + when + (rep.version ? " (Clean Page " + rep.version + (rep.platform ? ", " + rep.platform : "") + ")" : "") + ":", "");
+  for (const l of String(rep.message).split("\\n")) lines.push("> " + l);
+  const notes = rep.notes || [];
+  if (notes.length) {
+    lines.push("", "Notes (for writing the reply; remove before sending):");
+    for (const n of notes) lines.push("- " + n.text + ((n.images || []).length ? " [" + n.images.length + (n.images.length === 1 ? " picture" : " pictures") + " on the reports page]" : ""));
+  }
+  let body = lines.join("\\n");
+  if (body.length > 6000) body = body.slice(0, 6000) + "…";
+  const subject = "Your Clean Page " + (kinds[rep.kind] || "message");
+  return "mailto:" + encodeURIComponent(rep.contact).replace("%40", "@") + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
 }
 show();
 </script></body></html>`;
