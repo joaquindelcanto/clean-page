@@ -8,7 +8,7 @@
 #define TONE_N 16384
 #define TONE_MAX 1.5f
 
-struct CPField { int wr, hr; float *gain; float *erase; };
+struct CPField { int wr, hr; float *gain; float *erase; float *offset; };   /* offset: glare to take away (kept surfaces only) */
 
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static inline int imax(int a, int b) { return a > b ? a : b; }
@@ -534,22 +534,71 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     }
     free(Y); free(mu); free(m2); free(closed);
     } else {
-        /* the surface: pixels whose colour is close to the surface's around them. The lighting changes across the
-           picture, so the comparison is with a smooth estimate of the surface colour, refined once. */
+        /* the surface: pixels whose colour is close to the surface's at that spot. The lighting can change a lot
+           across the picture (a window's light falling across the top of a board), but smoothly, so the surface's
+           colour is fitted as a smooth surface over the page (a cubic in x and y, per channel, of the log of the
+           light), first to the darkest pixels (marks on a dark surface are lighter than it), then again and again
+           to the pixels close to the fit. A smooth fit can't bend into letters or areas of chalk, as a local
+           estimate could. (Dec 22: the top of a sunlit board came out washed out when the surface was one colour.) */
         float *ref = (float *)malloc(sizeof(float) * N * 4), *sref = (float *)malloc(sizeof(float) * N * 3);
-        for (size_t i = 0; i < N; i++) for (int c = 0; c < 3; c++) sref[3 * i + c] = lin_to_srgb(surf[c]);
-        for (int it = 0; it < 3; it++) {
-            float tol = it == 0 ? 0.10f : 0.06f;
+        {
+            enum { T = 10 };
+            int step = imax(1, n / 250);
+            float *lg = (float *)malloc(sizeof(float) * N * 3); char *use = (char *)calloc(N, 1);
+            for (size_t i = 0; i < N * 3; i++) lg[i] = logf(fmaxf(den[i], 1e-4f));
+            int *yh = (int *)calloc(1000, sizeof(int)); long ny = 0;
+            for (size_t i = 0; i < N; i++) { float Y = 0.2126f * den[3 * i] + 0.7152f * den[3 * i + 1] + 0.0722f * den[3 * i + 2]; yh[imin(999, (int)(Y * 1000.f))]++; ny++; }
+            float y40 = hist_quantile(yh, 1000, ny, 0.40f, 1.0f); free(yh);
+            for (size_t i = 0; i < N; i++) use[i] = 0.2126f * den[3 * i] + 0.7152f * den[3 * i + 1] + 0.0722f * den[3 * i + 2] <= y40;
+            double coef[3][T]; memset(coef, 0, sizeof coef);
+            const float tols[5] = {0.40f, 0.30f, 0.22f, 0.16f, 0.13f};
+            for (int it = 0; it < 5; it++) {
+                double A[T][T], B[3][T]; memset(A, 0, sizeof A); memset(B, 0, sizeof B); long cntu = 0;
+                for (int y = 0; y < hr; y += step) for (int x = 0; x < wr; x += step) {
+                    size_t i = (size_t)y * wr + x; if (!use[i]) continue;
+                    double u = 2.0 * x / wr - 1, v = 2.0 * y / hr - 1, t[T] = {1, u, v, u * u, u * v, v * v, u * u * u, u * u * v, u * v * v, v * v * v};
+                    for (int a = 0; a < T; a++) { for (int b = 0; b < T; b++) A[a][b] += t[a] * t[b]; for (int c = 0; c < 3; c++) B[c][a] += t[a] * lg[3 * i + c]; }
+                    cntu++;
+                }
+                if (cntu < 4 * T) break;
+                for (int a = 0; a < T; a++) A[a][a] += 1e-6 * cntu;           /* keep it solvable */
+                for (int c = 0; c < 3; c++) {                                    /* solve A x = B[c] (Gaussian elimination) */
+                    double M2[T][T + 1];
+                    for (int a = 0; a < T; a++) { for (int b = 0; b < T; b++) M2[a][b] = A[a][b]; M2[a][T] = B[c][a]; }
+                    for (int k = 0; k < T; k++) {
+                        int pv = k; for (int r = k + 1; r < T; r++) if (fabs(M2[r][k]) > fabs(M2[pv][k])) pv = r;
+                        if (pv != k) for (int b = 0; b <= T; b++) { double tmp = M2[k][b]; M2[k][b] = M2[pv][b]; M2[pv][b] = tmp; }
+                        if (fabs(M2[k][k]) < 1e-12) continue;
+                        for (int r = 0; r < T; r++) if (r != k) { double f2 = M2[r][k] / M2[k][k]; for (int b = k; b <= T; b++) M2[r][b] -= f2 * M2[k][b]; }
+                    }
+                    for (int a = 0; a < T; a++) coef[c][a] = fabs(M2[a][a]) > 1e-12 ? M2[a][T] / M2[a][a] : 0;
+                }
+                for (int y = 0; y < hr; y++) for (int x = 0; x < wr; x++) {
+                    size_t i = (size_t)y * wr + x;
+                    double u = 2.0 * x / wr - 1, v = 2.0 * y / hr - 1, t[T] = {1, u, v, u * u, u * v, v * v, u * u * u, u * u * v, u * v * v, v * v * v};
+                    int ok = 1;
+                    for (int c = 0; c < 3; c++) {
+                        double f2 = 0; for (int a = 0; a < T; a++) f2 += coef[c][a] * t[a];
+                        sref[3 * i + c] = lin_to_srgb(clampf((float)exp(f2), 0, 1));
+                        if (fabsf(lg[3 * i + c] - (float)f2) > tols[it]) ok = 0;
+                    }
+                    use[i] = (char)ok;
+                }
+            }
+            free(lg); free(use);
+        }
+        for (int it = 0; it < 2; it++) {
             for (size_t i = 0; i < N; i++) {
-                int ok = 1; for (int c = 0; c < 3 && ok; c++) if (fabsf(lin_to_srgb(clampf(den[3 * i + c], 0, 1)) - sref[3 * i + c]) > tol) ok = 0;
+                int ok = 1; for (int c = 0; c < 3 && ok; c++) if (fabsf(lin_to_srgb(clampf(den[3 * i + c], 0, 1)) - sref[3 * i + c]) > 0.06f) ok = 0;
                 M[i] = ok ? 1.f : 0.f;
             }
-            if (it == 2) break;
+            if (it == 1) break;
+            /* follow what the smooth fit misses (a sharper patch of light), from the matching pixels nearby */
             for (size_t i = 0; i < N; i++) { float m = M[i]; ref[4 * i] = den[3 * i] * m; ref[4 * i + 1] = den[3 * i + 1] * m; ref[4 * i + 2] = den[3 * i + 2] * m; ref[4 * i + 3] = m; }
-            gauss_blur(ref, wr, hr, 4, 0.06f * n);
+            gauss_blur(ref, wr, hr, 4, 0.04f * n);
             for (size_t i = 0; i < N; i++) {
                 float wgt = ref[4 * i + 3];
-                for (int c = 0; c < 3; c++) sref[3 * i + c] = wgt > 0.02f ? lin_to_srgb(clampf(ref[4 * i + c] / wgt, 0, 1)) : lin_to_srgb(surf[c]);
+                if (wgt > 0.15f) for (int c = 0; c < 3; c++) sref[3 * i + c] = lin_to_srgb(clampf(ref[4 * i + c] / wgt, 0, 1));
             }
         }
         minmax(M, wr, hr, 1, 3, 0);
@@ -594,25 +643,35 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
         free(zone);
     }
     free(den);
-    if (keep) {     /* a kept surface comes out at its typical colour across the page, not that of its commonest (often darkest) part */
+    if (keep) {     /* a kept surface comes out at about its typical colour across the page (a little to the dark side), not that of its commonest part */
         for (int c = 0; c < 3; c++) {
             int *hh = (int *)calloc(2000, sizeof(int));
             for (size_t i = 0; i < N; i++) hh[imin(1999, (int)(bg[3 * i + c] * 2000.f))]++;
-            surf[c] = clampf(hist_quantile(hh, 2000, (long)N, 0.5f, 1.0f), 1e-3f, 1.f); free(hh);
+            surf[c] = clampf(hist_quantile(hh, 2000, (long)N, 0.3f, 1.0f), 1e-3f, 1.f); free(hh);   /* light falling on it only adds glare: lean darker */
         }
     }
     CPField *f = (CPField *)calloc(1, sizeof(CPField)); f->wr = wr; f->hr = hr; f->gain = bg;
-    for (size_t i = 0; i < N * 3; i++) bg[i] = (keep ? surf[i % 3] : 1.0f) / (bg[i] > 1e-4f ? bg[i] : 1e-4f);   /* kept surface: its own colour */
+    if (keep) {
+        /* Where a kept surface is darker than its typical colour, less light falls there: everything is brightened in
+           proportion, as for paper. Where it is lighter, on a dark surface that is mostly sheen, light reflected
+           off it on top of everything (a window's light across a board): that much is taken away instead, so the
+           chalk there keeps its strength rather than being dimmed with the board. (Dec 22) */
+        f->offset = (float *)malloc(sizeof(float) * N * 3);
+        for (size_t i = 0; i < N * 3; i++) {
+            float F = bg[i] > 1e-4f ? bg[i] : 1e-4f, t = surf[i % 3];
+            if (F > t) { bg[i] = 1.f; f->offset[i] = F - t; } else { bg[i] = t / F; f->offset[i] = 0; }
+        }
+    } else for (size_t i = 0; i < N * 3; i++) bg[i] = 1.0f / (bg[i] > 1e-4f ? bg[i] : 1e-4f);
 
     /* cleaned small image (min channel is all we need) */
     CPTone dt = cp_default_tone(); float *cmin = (float *)malloc(sizeof(float) * N), *chroma = (float *)malloc(sizeof(float) * N);
     for (size_t i = 0; i < N; i++) {
-        float m = 1e9f, M = 0; for (int c = 0; c < 3; c++) { float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c], 0, TONE_MAX)), &dt); if (v < m) m = v; if (v > M) M = v; }
+        float m = 1e9f, M = 0; for (int c = 0; c < 3; c++) { float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c] - (f->offset ? f->offset[3 * i + c] : 0), 0, TONE_MAX)), &dt); if (v < m) m = v; if (v > M) M = v; }
         cmin[i] = m; chroma[i] = M - m;
         if (keep) {     /* how like bare surface: 1 = the surface's colour, lower the more it differs (as white paper's min channel) */
             float dmax = 0;
             for (int c = 0; c < 3; c++) {
-                float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c], 0, TONE_MAX)), &dt);
+                float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c] - f->offset[3 * i + c], 0, TONE_MAX)), &dt);
                 dmax = fmaxf(dmax, fabsf(v - tone_curve(lin_to_srgb(surf[c]), &dt)));
             }
             cmin[i] = 1.f - dmax;
@@ -803,7 +862,7 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     free(junk); free(artg); free(lab); free(raw); free(ink); free(cmin); free(chroma); free(pre); free(M);
     return f;
 }
-void cp_field_free(CPField *f) { if (!f) return; free(f->gain); free(f->erase); free(f); }
+void cp_field_free(CPField *f) { if (!f) return; free(f->gain); free(f->erase); free(f->offset); free(f); }
 
 /* ------------------------------------------------------------------ layout */
 /* Grow (or, when the artwork runs off both opposite sides, trim) a region to the proportion asp = width / height.
@@ -882,6 +941,10 @@ static void clean_at(const RCtx *r, int X, int Y, float *o) {      /* slow path:
     const float *g00 = f->gain + ((size_t)y0 * f->wr + x0) * 3, *g01 = f->gain + ((size_t)y0 * f->wr + x1) * 3, *g10 = f->gain + ((size_t)y1 * f->wr + x0) * 3, *g11 = f->gain + ((size_t)y1 * f->wr + x1) * 3;
     const uint8_t *p = r->rgba + (size_t)Y * r->stride + 4 * (size_t)X; float l[3];
     for (int c = 0; c < 3; c++) { float g = (g00[c] * (1 - fx) + g01[c] * fx) * (1 - fy) + (g10[c] * (1 - fx) + g11[c] * fx) * fy; l[c] = r->linLUT[p[c]] * g; }
+    if (f->offset) {
+        const float *o00 = f->offset + ((size_t)y0 * f->wr + x0) * 3, *o01 = f->offset + ((size_t)y0 * f->wr + x1) * 3, *o10 = f->offset + ((size_t)y1 * f->wr + x0) * 3, *o11 = f->offset + ((size_t)y1 * f->wr + x1) * 3;
+        for (int c = 0; c < 3; c++) l[c] = fmaxf(0, l[c] - ((o00[c] * (1 - fx) + o01[c] * fx) * (1 - fy) + (o10[c] * (1 - fx) + o11[c] * fx) * fy));
+    }
     finish_px(r, l[0], l[1], l[2], o);
 }
 
@@ -910,6 +973,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
     int *gx0 = (int *)malloc(sizeof(int) * outW); float *gfx = (float *)malloc(sizeof(float) * outW);
     for (int ox = 0; ox < outW; ox++) { float u = clampf((srcX + ox + 0.5f) * f->wr / w - 0.5f, 0, (float)(f->wr - 1)); gx0[ox] = (int)u; gfx[ox] = u - gx0[ox]; }
     float *grow = (float *)malloc(sizeof(float) * f->wr * 3), *erow = f->erase ? (float *)malloc(sizeof(float) * f->wr) : NULL;
+    float *orow = f->offset ? (float *)malloc(sizeof(float) * f->wr * 3) : NULL;
     static const float paperWhite[3] = {1, 1, 1};
     const float *white = r.keep ? r.surf : paperWhite;                   /* the bare surface: white paper, or a kept surface's colour */
     for (int oy = 0; oy < outH; oy++) {
@@ -918,6 +982,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
             float v = clampf((Y + 0.5f) * f->hr / h - 0.5f, 0, (float)(f->hr - 1)); int y0 = (int)v, y1 = imin(y0 + 1, f->hr - 1); float fy = v - y0;
             const float *g0 = f->gain + (size_t)y0 * f->wr * 3, *g1 = f->gain + (size_t)y1 * f->wr * 3;
             for (int k = 0; k < f->wr * 3; k++) grow[k] = g0[k] * (1 - fy) + g1[k] * fy;
+            if (orow) { const float *o0 = f->offset + (size_t)y0 * f->wr * 3, *o1 = f->offset + (size_t)y1 * f->wr * 3; for (int k = 0; k < f->wr * 3; k++) orow[k] = o0[k] * (1 - fy) + o1[k] * fy; }
             if (erow) { const float *e0 = f->erase + (size_t)y0 * f->wr, *e1 = f->erase + (size_t)y1 * f->wr; for (int k = 0; k < f->wr; k++) erow[k] = e0[k] * (1 - fy) + e1[k] * fy; }
         }
         int tyy = 0; if (tile) { int m = (Y - ty0) % (2 * th); if (m < 0) m += 2 * th; tyy = m < th ? m : 2 * th - 1 - m; }
@@ -927,6 +992,11 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
             if (rowIn && X >= px0 && X < px1) {
                 int x0 = gx0[ox], x1 = imin(x0 + 1, f->wr - 1); float fx = gfx[ox];
                 const uint8_t *p = rgba + (size_t)Y * stride + 4 * (size_t)X; const float *ga = grow + 3 * x0, *gb = grow + 3 * x1;
+                if (orow) {
+                    const float *oa = orow + 3 * x0, *ob = orow + 3 * x1; float l[3];
+                    for (int k = 0; k < 3; k++) l[k] = fmaxf(0, linLUT[p[k]] * (ga[k] * (1 - fx) + gb[k] * fx) - (oa[k] * (1 - fx) + ob[k] * fx));
+                    finish_px(&r, l[0], l[1], l[2], c);
+                } else
                 finish_px(&r, linLUT[p[0]] * (ga[0] * (1 - fx) + gb[0] * fx), linLUT[p[1]] * (ga[1] * (1 - fx) + gb[1] * fx), linLUT[p[2]] * (ga[2] * (1 - fx) + gb[2] * fx), c);
                 float wt = 1;
                 if (fl) wt = fminf(wt, (X - px0 + 0.5f) / F); if (frr) wt = fminf(wt, (px1 - X - 0.5f) / F);
@@ -937,7 +1007,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
             d[4 * ox] = (uint8_t)(c[0] * 255.f + 0.5f); d[4 * ox + 1] = (uint8_t)(c[1] * 255.f + 0.5f); d[4 * ox + 2] = (uint8_t)(c[2] * 255.f + 0.5f); d[4 * ox + 3] = 255;
         }
     }
-    free(grow); free(erow); free(gx0); free(gfx); free(tile); free(toneLUT);
+    free(grow); free(erow); free(orow); free(gx0); free(gfx); free(tile); free(toneLUT);
 }
 
 /* Like cp_white_to_alpha, for any surface colour (r, g, b, 0..255): how far each pixel is from it, as a share of how
