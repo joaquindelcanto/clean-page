@@ -218,23 +218,38 @@ enum Engine {
         return q
     }
 
+    /// The bare surface made transparent, in place: white paper, or a kept surface such as a chalkboard (Dec 22).
+    static func makeTransparent(_ b: PixelBuffer, session s: PageSession, settings: PhotoSettings) {
+        var a = s.analysis, tone = settings.tone
+        cp_surface_to_alpha(&a, &tone, b.ptr, Int32(b.width), Int32(b.height), Int32(b.stride))
+    }
+
     /// Page corners (top-left, top-right, bottom-right, bottom-left) in photo pixels, origin at the top left.
     static func detectPage(_ image: CIImage) -> [CGPoint] {
         let size = image.extent.size
         let full = wholeFrame(size)
         guard let small = rasterize(image, maxSide: 1280) else { return full }
         let sx = size.width / CGFloat(small.width), sy = size.height / CGFloat(small.height)
-        var q = [Float](repeating: 0, count: 8)
-        let code = cp_detect_page(small.ptr, Int32(small.width), Int32(small.height), Int32(small.stride), &q)
-        if code == 0 { return full }                       // the paper fills the frame
-        var candidates: [[CGPoint]] = []
-        if let v = visionQuad(image) { candidates.append(v.map { CGPoint(x: $0.x / sx, y: $0.y / sy) }) }
-        if code == 1 { candidates.append((0..<4).map { CGPoint(x: CGFloat(q[2 * $0]), y: CGFloat(q[2 * $0 + 1])) }) }
+        // the bright-paper outline and the any-surface one (Dec 22: a chalkboard on a wooden table), already scored
+        var qs = [Float](repeating: 0, count: 16), scores = [Float](repeating: 0, count: 2)
+        var fills: Int32 = 0
+        let n = Int(cp_page_candidates(small.ptr, Int32(small.width), Int32(small.height), Int32(small.stride), &qs, &scores, &fills))
+        if n == 0 && fills == 1 { return full }                 // the paper fills the frame
         var best: [CGPoint]? = nil
         var bestScore = 0.3
-        for c in candidates {
-            let s = edgeScore(c, small)
-            if s > bestScore { bestScore = s; best = c }
+        for k in 0..<n where Double(scores[k]) > bestScore {
+            bestScore = Double(scores[k])
+            best = (0..<4).map { CGPoint(x: CGFloat(qs[8 * k + 2 * $0]), y: CGFloat(qs[8 * k + 2 * $0 + 1])) }
+        }
+        // Apple's document finder, scored the same way: on edges of any colour, or as bright paper as before
+        if let v = visionQuad(image) {
+            let c = v.map { CGPoint(x: $0.x / sx, y: $0.y / sy) }
+            var flat = [Float](repeating: 0, count: 8)
+            for i in 0..<4 { flat[2 * i] = Float(c[i].x); flat[2 * i + 1] = Float(c[i].y) }
+            var score = Double(cp_surface_score(&flat, small.ptr, Int32(small.width), Int32(small.height), Int32(small.stride)))
+            let bright = edgeScore(c, small)
+            if bright > 0.3 { score = max(score, bright) }
+            if score > bestScore { bestScore = score; best = c }
         }
         guard let b = best else { return full }
         return b.map { CGPoint(x: min(max($0.x * sx, 0), size.width), y: min(max($0.y * sy, 0), size.height)) }
@@ -488,7 +503,7 @@ enum Engine {
         guard write(cg, to: mainURL, type: .jpeg, text: text) else { return nil }
         written.append(mainURL)
         if png {
-            cp_white_to_alpha(main.ptr, Int32(main.width), Int32(main.height), Int32(main.stride))
+            Engine.makeTransparent(main, session: s, settings: settings)
             let url = dir.appendingPathComponent(base + " transparent.png")
             if let a = main.cgImage(alpha: true), write(a, to: url, type: .png, text: text) { written.append(url) }
         }

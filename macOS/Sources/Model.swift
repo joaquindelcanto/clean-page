@@ -462,7 +462,7 @@ final class AppModel: ObservableObject {
             if let buffer = Engine.render(s, settings: settings, full: full, output: kind) {
                 if mode == .transparent {
                     // same step the saved transparent PNG goes through
-                    cp_white_to_alpha(buffer.ptr, Int32(buffer.width), Int32(buffer.height), Int32(buffer.stride))
+                    Engine.makeTransparent(buffer, session: s, settings: settings)
                     image = buffer.cgImage(alpha: true)
                 } else {
                     image = buffer.cgImage()

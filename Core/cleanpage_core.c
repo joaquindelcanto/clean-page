@@ -322,6 +322,105 @@ int32_t cp_detect_page(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride
     free(bw); free(g); return found;
 }
 
+/* ------------------------------------------------------------------ any surface (Dec 22, 2026)
+   cp_detect_page looks for something brighter than its surroundings: white paper on a table. Artwork can be on
+   anything: a chalkboard on a wooden table, coloured card on a white desk, a canvas against a wall. So also look
+   for the large shape whose colour differs from what is at the edges of the photo, whatever the colours are. */
+static int detect_surface(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, float *quad) {
+    float s = 640.0f / imax(w, h); if (s > 1) s = 1;
+    int sw = imax(16, (int)lroundf(w * s)), sh = imax(16, (int)lroundf(h * s)); size_t N = (size_t)sw * sh;
+    float *rgb = (float *)malloc(sizeof(float) * N * 3); emitf_ctx e = {rgb, sw}; resize_rows(rgba, w, h, stride, sw, sh, emitf, &e);
+    gauss_blur(rgb, sw, sh, 3, 2.5f);                                   /* wood grain, paper texture, chalk dust */
+    for (size_t i = 0; i < N * 3; i++) rgb[i] *= 255.f;
+    /* what lies around the surface: the colours in a thin ring at the photo's edges, as a few typical colours */
+    int ring = imax(2, (int)(0.025f * imax(sw, sh)));
+    size_t nr = 0; float *rp = (float *)malloc(sizeof(float) * N * 3);
+    for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+        if (x >= ring && y >= ring && x < sw - ring && y < sh - ring) continue;
+        memcpy(rp + 3 * nr, rgb + 3 * ((size_t)y * sw + x), sizeof(float) * 3); nr++;
+    }
+    enum { K = 4 };
+    float cen[K][3]; int cnt[K];
+    for (int k = 0; k < K; k++) { size_t j = (size_t)((k + 0.5) * nr / K); memcpy(cen[k], rp + 3 * j, sizeof(float) * 3); }
+    for (int it = 0; it < 8; it++) {
+        double acc[K][3]; memset(acc, 0, sizeof acc); memset(cnt, 0, sizeof cnt);
+        for (size_t j = 0; j < nr; j++) {
+            float *c = rp + 3 * j; int bk = 0; float bd = 1e30f;
+            for (int k = 0; k < K; k++) { float d = 0; for (int ch = 0; ch < 3; ch++) d += (c[ch] - cen[k][ch]) * (c[ch] - cen[k][ch]); if (d < bd) { bd = d; bk = k; } }
+            cnt[bk]++; for (int ch = 0; ch < 3; ch++) acc[bk][ch] += c[ch];
+        }
+        for (int k = 0; k < K; k++) if (cnt[k]) for (int ch = 0; ch < 3; ch++) cen[k][ch] = (float)(acc[k][ch] / cnt[k]);
+    }
+    free(rp);
+    /* how far each pixel's colour is from the surroundings (rare colours in the ring don't count as surroundings:
+       a corner of the surface itself can reach the edge of the photo) */
+    float *d = (float *)malloc(sizeof(float) * N);
+    for (size_t i = 0; i < N; i++) {
+        float bd = 1e30f;
+        for (int k = 0; k < K; k++) {
+            if (cnt[k] < (int)(0.12 * nr)) continue;
+            float dd = 0; for (int ch = 0; ch < 3; ch++) dd += (rgb[3 * i + ch] - cen[k][ch]) * (rgb[3 * i + ch] - cen[k][ch]);
+            if (dd < bd) bd = dd;
+        }
+        d[i] = sqrtf(bd);
+    }
+    free(rgb);
+    int hist[256] = {0}; for (size_t i = 0; i < N; i++) hist[(int)clampf(d[i], 0, 255)]++;
+    double tot = 0; for (int i = 0; i < 256; i++) tot += (double)i * hist[i];
+    double sumB = 0, wB = 0, best = -1; int thr = 40;                      /* Otsu */
+    for (int t = 0; t < 256; t++) {
+        wB += hist[t]; if (wB == 0) continue; double wF = (double)N - wB; if (wF == 0) break;
+        sumB += (double)t * hist[t]; double mB = sumB / wB, mF = (tot - sumB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+        if (v > best) { best = v; thr = t; }
+    }
+    float t = fmaxf((float)thr, 28.f);
+    float *bw = (float *)malloc(sizeof(float) * N);
+    for (size_t i = 0; i < N; i++) bw[i] = d[i] > t ? 1.f : 0.f;
+    free(d);
+    int found = 0;
+    int kc = oddi(0.02f * 640), ko = oddi(0.04f * 640);
+    minmax(bw, sw, sh, 1, kc, 1); minmax(bw, sw, sh, 1, kc, 0);            /* close: heal marks that match the table */
+    minmax(bw, sw, sh, 1, ko, 0); minmax(bw, sw, sh, 1, ko, 1);            /* open: cut bridges to things beside it */
+    /* fill holes: whatever the surroundings can't reach from the photo's edges is part of the surface (artwork in
+       colours close to the table's, like orange chalk on a board on a wooden table) */
+    {
+        float *inv = (float *)malloc(sizeof(float) * N); for (size_t i = 0; i < N; i++) inv[i] = 1.f - bw[i];
+        int *lab = (int *)malloc(sizeof(int) * N); int cnt2 = label_cc(inv, sw, sh, lab);
+        char *edge = (char *)calloc(cnt2 + 1, 1);
+        for (int x = 0; x < sw; x++) { edge[lab[x]] = 1; edge[lab[(size_t)(sh - 1) * sw + x]] = 1; }
+        for (int y = 0; y < sh; y++) { edge[lab[(size_t)y * sw]] = 1; edge[lab[(size_t)y * sw + sw - 1]] = 1; }
+        for (size_t i = 0; i < N; i++) if (lab[i] && !edge[lab[i]]) bw[i] = 1.f;
+        free(edge); free(lab); free(inv);
+    }
+    int *lab = (int *)malloc(sizeof(int) * N); int cc = label_cc(bw, sw, sh, lab);
+    if (cc > 0) {
+        long *area = (long *)calloc(cc + 1, sizeof(long)); for (size_t i = 0; i < N; i++) area[lab[i]]++;
+        /* artwork that runs from edge to edge in colours like the table's splits the surface in pieces (an orange
+           band across a chalkboard on a wooden table): take the big pieces together */
+        const int bi = 1; long total = 0;
+        for (size_t i = 0; i < N; i++) { int l = lab[i]; lab[i] = l && area[l] >= 0.04 * N ? bi : 0; if (lab[i]) total++; }
+        area[bi] = total;
+        if (area[bi] >= 0.15 * N) {
+            float q[8] = {0, 0, 0, 0, 0, 0, 0, 0}; float mn = 1e9f, mx = -1e9f, dmn = 1e9f, dmx = -1e9f;
+            for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+                if (lab[y * sw + x] != bi) continue; float a = (float)(x + y), dd = (float)(x - y);
+                if (a < mn) { mn = a; q[0] = (float)x; q[1] = (float)y; }
+                if (dd > dmx) { dmx = dd; q[2] = (float)x + 1; q[3] = (float)y; }
+                if (a > mx) { mx = a; q[4] = (float)x + 1; q[5] = (float)y + 1; }
+                if (dd < dmn) { dmn = dd; q[6] = (float)x; q[7] = (float)y + 1; }
+            }
+            refine_quad(lab, bi, sw, sh, q);
+            double qa = 0; for (int i = 0; i < 4; i++) { int j = (i + 1) % 4; qa += (double)q[2 * i] * q[2 * j + 1] - (double)q[2 * j] * q[2 * i + 1]; }
+            qa = fabs(qa) / 2;
+            /* the shape should fill its outline (a page, board or canvas, not a blob of things on the table) */
+            if (qa <= 0.93 * N && qa >= 0.15 * N && area[bi] >= 0.6 * qa) { for (int i = 0; i < 8; i++) quad[i] = q[i] / s; found = 1; }
+        }
+        free(area);
+    }
+    free(lab); free(bw);
+    return found;
+}
+
 /* ------------------------------------------------------------------ analysis */
 static int trim_one(const float *prof, int n) {
     int lim = (int)(0.13f * n), start = imax(1, (int)(0.015f * n)), gap = imax(3, (int)(0.008f * n)), any = 0;
@@ -343,12 +442,53 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     for (size_t i = 0; i < N * 3; i++) lin[i] = srgb_to_lin(lin[i]);
     float *den = (float *)malloc(sizeof(float) * N * 3); memcpy(den, lin, sizeof(float) * N * 3); gauss_blur(den, wr, hr, 3, 1.0f);
 
+    /* What is the artwork on? (Dec 22, 2026) Usually white paper, and everything below was made for that: paper is
+       the brightest thing, and becomes white. A chalkboard, black paper or a dark canvas is the opposite: the
+       surface is dark and the marks are lighter. Then the surface keeps its own colour, evened out across the
+       picture, and the marks are what differs from it. The surface's colour is the commonest colour on the page. */
+    float surf[3] = {1, 1, 1}; int keep = 0;
+    {
+        int *hh = (int *)calloc(4096, sizeof(int)); unsigned char *bin = (unsigned char *)malloc(N * 3);
+        float *sr = (float *)malloc(sizeof(float) * N * 3);
+        for (size_t i = 0; i < N * 3; i++) sr[i] = lin_to_srgb(clampf(den[i], 0, 1));
+        for (size_t i = 0; i < N; i++) {
+            int b[3]; for (int c = 0; c < 3; c++) { b[c] = imin(15, (int)(sr[3 * i + c] * 16.f)); bin[3 * i + c] = (unsigned char)b[c]; }
+            hh[(b[0] * 16 + b[1]) * 16 + b[2]]++;
+        }
+        int bb = 0; for (int k = 1; k < 4096; k++) if (hh[k] > hh[bb]) bb = k;
+        /* the commonest colour near the page's edges too: on a page heavily covered in black ink, black may be
+           commonest overall, but the margins are paper */
+        int *hb = (int *)calloc(4096, sizeof(int)), band = imax(2, (int)(0.06f * n));
+        for (int y = 0; y < hr; y++) for (int x = 0; x < wr; x++) {
+            if (x >= band && y >= band && x < wr - band && y < hr - band) continue;
+            size_t i = (size_t)y * wr + x; hb[(bin[3 * i] * 16 + bin[3 * i + 1]) * 16 + bin[3 * i + 2]]++;
+        }
+        int be = 0; for (int k = 1; k < 4096; k++) if (hb[k] > hb[be]) be = k;
+        free(hb);
+        int agree = abs(be / 256 - bb / 256) <= 1 && abs((be / 16) % 16 - (bb / 16) % 16) <= 1 && abs(be % 16 - bb % 16) <= 1;
+        double acc[3] = {0, 0, 0}; long na = 0;
+        for (size_t i = 0; i < N; i++) if ((bin[3 * i] * 16 + bin[3 * i + 1]) * 16 + bin[3 * i + 2] == bb) { for (int c = 0; c < 3; c++) acc[c] += sr[3 * i + c]; na++; }
+        float ss[3]; for (int c = 0; c < 3; c++) ss[c] = na ? (float)(acc[c] / na) : 1.f;
+        float Ls = 0.2126f * ss[0] + 0.7152f * ss[1] + 0.0722f * ss[2];
+        long lighter = 0, other = 0;
+        for (size_t i = 0; i < N; i++) {
+            float dmax = 0; for (int c = 0; c < 3; c++) dmax = fmaxf(dmax, fabsf(sr[3 * i + c] - ss[c]));
+            if (dmax < 0.15f) continue;
+            other++; if (0.2126f * sr[3 * i] + 0.7152f * sr[3 * i + 1] + 0.0722f * sr[3 * i + 2] > Ls) lighter++;
+        }
+        float lf = other ? (float)lighter / other : 0;
+        keep = agree && ((Ls < 0.45f && lf > 0.6f) || Ls < 0.2f);
+        if (keep) for (int c = 0; c < 3; c++) surf[c] = srgb_to_lin(ss[c]);
+        free(hh); free(bin); free(sr);
+    }
+    float *M = (float *)malloc(sizeof(float) * N);
+    if (!keep) {
     /* local reference = morphological closing (removes strokes, keeps shadows) */
     float *closed = (float *)malloc(sizeof(float) * N * 3); memcpy(closed, den, sizeof(float) * N * 3);
     int kc = oddi(0.026f * n); minmax(closed, wr, hr, 3, kc, 1); minmax(closed, wr, hr, 3, kc, 0);
 
     /* bare paper = close to the reference in every channel, and smooth */
-    float *Y = (float *)malloc(sizeof(float) * N), *mu = (float *)malloc(sizeof(float) * N), *m2 = (float *)malloc(sizeof(float) * N), *M = (float *)malloc(sizeof(float) * N);
+    float *Y = (float *)malloc(sizeof(float) * N), *mu = (float *)malloc(sizeof(float) * N), *m2 = (float *)malloc(sizeof(float) * N);
     for (size_t i = 0; i < N; i++) Y[i] = 0.2126f * den[3 * i] + 0.7152f * den[3 * i + 1] + 0.0722f * den[3 * i + 2];
     gauss_blur(Y, wr, hr, 1, 1.2f);
     memcpy(mu, Y, sizeof(float) * N); gauss_blur(mu, wr, hr, 1, 4.0f);          /* local trend */
@@ -393,6 +533,28 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
         free(ref); free(dens);
     }
     free(Y); free(mu); free(m2); free(closed);
+    } else {
+        /* the surface: pixels whose colour is close to the surface's around them. The lighting changes across the
+           picture, so the comparison is with a smooth estimate of the surface colour, refined once. */
+        float *ref = (float *)malloc(sizeof(float) * N * 4), *sref = (float *)malloc(sizeof(float) * N * 3);
+        for (size_t i = 0; i < N; i++) for (int c = 0; c < 3; c++) sref[3 * i + c] = lin_to_srgb(surf[c]);
+        for (int it = 0; it < 3; it++) {
+            float tol = it == 0 ? 0.10f : 0.06f;
+            for (size_t i = 0; i < N; i++) {
+                int ok = 1; for (int c = 0; c < 3 && ok; c++) if (fabsf(lin_to_srgb(clampf(den[3 * i + c], 0, 1)) - sref[3 * i + c]) > tol) ok = 0;
+                M[i] = ok ? 1.f : 0.f;
+            }
+            if (it == 2) break;
+            for (size_t i = 0; i < N; i++) { float m = M[i]; ref[4 * i] = den[3 * i] * m; ref[4 * i + 1] = den[3 * i + 1] * m; ref[4 * i + 2] = den[3 * i + 2] * m; ref[4 * i + 3] = m; }
+            gauss_blur(ref, wr, hr, 4, 0.06f * n);
+            for (size_t i = 0; i < N; i++) {
+                float wgt = ref[4 * i + 3];
+                for (int c = 0; c < 3; c++) sref[3 * i + c] = wgt > 0.02f ? lin_to_srgb(clampf(ref[4 * i + c] / wgt, 0, 1)) : lin_to_srgb(surf[c]);
+            }
+        }
+        minmax(M, wr, hr, 1, 3, 0);
+        free(ref); free(sref);
+    }
 
     /* typical paper colour (fallback where no paper is near) */
     float med[3]; long cntM = 0; for (size_t i = 0; i < N; i++) if (M[i] > 0) cntM++;
@@ -417,7 +579,10 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     gauss_blur(bg, wr, hr, 3, 0.003f * n);
     {   /* calibration: typical bare paper should land exactly on 1.0 (grainy paper biases the estimate bright) */
         float *zone = (float *)malloc(sizeof(float) * N); gauss_blur(den, wr, hr, 3, 2.0f);
-        for (size_t i = 0; i < N; i++) { float m = 1e9f; for (int c = 0; c < 3; c++) { float r = den[3 * i + c] / (bg[3 * i + c] + 1e-4f); if (r < m) m = r; } zone[i] = m > 0.80f ? 0.f : 1.f; }
+        for (size_t i = 0; i < N; i++) {
+            float m = 1e9f, mx = 0; for (int c = 0; c < 3; c++) { float r = den[3 * i + c] / (bg[3 * i + c] + 1e-4f); if (r < m) m = r; if (r > mx) mx = r; }
+            zone[i] = m > 0.80f && (!keep || mx < 1.25f) ? 0.f : 1.f;          /* (on a dark surface the marks are lighter) */
+        }
         minmax(zone, wr, hr, 1, oddi(0.02f * n), 1);                            /* keep away from ink */
         float cal[3] = {1, 1, 1}; long zc = 0; for (size_t i = 0; i < N; i++) if (zone[i] < 0.5f) zc++;
         if (zc > (long)(N / 50)) for (int c = 0; c < 3; c++) {
@@ -430,13 +595,21 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     }
     free(den);
     CPField *f = (CPField *)calloc(1, sizeof(CPField)); f->wr = wr; f->hr = hr; f->gain = bg;
-    for (size_t i = 0; i < N * 3; i++) bg[i] = 1.0f / (bg[i] > 1e-4f ? bg[i] : 1e-4f);
+    for (size_t i = 0; i < N * 3; i++) bg[i] = (keep ? surf[i % 3] : 1.0f) / (bg[i] > 1e-4f ? bg[i] : 1e-4f);   /* kept surface: its own colour */
 
     /* cleaned small image (min channel is all we need) */
     CPTone dt = cp_default_tone(); float *cmin = (float *)malloc(sizeof(float) * N), *chroma = (float *)malloc(sizeof(float) * N);
     for (size_t i = 0; i < N; i++) {
         float m = 1e9f, M = 0; for (int c = 0; c < 3; c++) { float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c], 0, TONE_MAX)), &dt); if (v < m) m = v; if (v > M) M = v; }
         cmin[i] = m; chroma[i] = M - m;
+        if (keep) {     /* how like bare surface: 1 = the surface's colour, lower the more it differs (as white paper's min channel) */
+            float dmax = 0;
+            for (int c = 0; c < 3; c++) {
+                float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c], 0, TONE_MAX)), &dt);
+                dmax = fmaxf(dmax, fabsf(v - tone_curve(lin_to_srgb(surf[c]), &dt)));
+            }
+            cmin[i] = 1.f - dmax;
+        }
     }
     free(lin);
 
@@ -505,6 +678,9 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     int tL = t4[0], tR = t4[1], tT = t4[2], tB = t4[3], tw = wr - tL - tR, th = hr - tT - tB;
     if (tw < 16 || th < 16) { tL = tR = tT = tB = 0; tw = wr; th = hr; }
     out->trimL = (float)tL / wr; out->trimR = (float)tR / wr; out->trimT = (float)tT / hr; out->trimB = (float)tB / hr;
+    out->surface = keep;
+    if (keep) { out->surfaceR = lin_to_srgb(surf[0]); out->surfaceG = lin_to_srgb(surf[1]); out->surfaceB = lin_to_srgb(surf[2]); }
+    else { out->surfaceR = out->surfaceG = out->surfaceB = 1.f; }
 
     /* artwork: groups of ink */
     size_t TN = (size_t)tw * th; int n2 = imax(tw, th);
@@ -664,8 +840,19 @@ void cp_layout_fit(const CPAnalysis *a, int32_t w, int32_t h, int32_t keepPage, 
 }
 
 /* ------------------------------------------------------------------ render */
+/* a kept surface's colour as it comes out of the tone curve and vividness (sRGB 0..1) */
+static void surface_out(const CPAnalysis *a, const CPTone *tone, float *o) {
+    float t[3] = {tone_curve(a->surfaceR, tone), tone_curve(a->surfaceG, tone), tone_curve(a->surfaceB, tone)};
+    if (tone->saturation != 1.0f) {
+        float y = 0.299f * t[0] + 0.587f * t[1] + 0.114f * t[2];
+        for (int c = 0; c < 3; c++) t[c] = clampf(y + (t[c] - y) * tone->saturation, 0, 1);
+    }
+    memcpy(o, t, sizeof t);
+}
+
 typedef struct {
     const CPField *f; const uint8_t *rgba; int w, h, stride; const float *linLUT; const float *toneLUT; float sat;
+    int keep; float surf[3], near0, near1;        /* a kept surface: its colour, and how close counts as bare surface */
 } RCtx;
 static inline void finish_px(const RCtx *r, float lr, float lg, float lb, float *o) {
     float sc = (TONE_N - 1) / TONE_MAX;
@@ -674,6 +861,11 @@ static inline void finish_px(const RCtx *r, float lr, float lg, float lb, float 
     if (r->sat != 1.0f) {
         float y = 0.299f * o[0] + 0.587f * o[1] + 0.114f * o[2];
         o[0] = clampf(y + (o[0] - y) * r->sat, 0, 1); o[1] = clampf(y + (o[1] - y) * r->sat, 0, 1); o[2] = clampf(y + (o[2] - y) * r->sat, 0, 1);
+    }
+    if (r->keep) {   /* the kept surface's version of white paper's knee: what is nearly its colour becomes exactly it */
+        float d = fmaxf(fabsf(o[0] - r->surf[0]), fmaxf(fabsf(o[1] - r->surf[1]), fabsf(o[2] - r->surf[2])));
+        float k = clampf((r->near1 - d) / (r->near1 - r->near0), 0, 1); k = k * k * (3 - 2 * k);
+        for (int c = 0; c < 3; c++) o[c] += (r->surf[c] - o[c]) * k;
     }
 }
 static void clean_at(const RCtx *r, int X, int Y, float *o) {      /* slow path: any page pixel */
@@ -691,7 +883,9 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
     float linLUT[256]; for (int i = 0; i < 256; i++) linLUT[i] = srgb_to_lin(i / 255.f);
     float *toneLUT = (float *)malloc(sizeof(float) * TONE_N);
     for (int i = 0; i < TONE_N; i++) toneLUT[i] = tone_curve(lin_to_srgb(i * TONE_MAX / (TONE_N - 1)), tone);
-    RCtx r = {f, rgba, w, h, stride, linLUT, toneLUT, tone->saturation};
+    RCtx r = {f, rgba, w, h, stride, linLUT, toneLUT, tone->saturation, a->surface != 0,
+              {a->surfaceR, a->surfaceG, a->surfaceB}, 1.f - tone->knee1, 1.f - tone->knee0};
+    if (r.keep) surface_out(a, tone, r.surf);
     int tl = (int)lroundf(a->trimL * w), tr = (int)lroundf(a->trimR * w), tt = (int)lroundf(a->trimT * h), tb = (int)lroundf(a->trimB * h);
     int px0 = tl, py0 = tt, px1 = w - tr, py1 = h - tb;                     /* usable page */
     int fl = srcX < px0, frr = srcX + outW > px1, ft = srcY < py0, fb = srcY + outH > py1;
@@ -709,7 +903,8 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
     int *gx0 = (int *)malloc(sizeof(int) * outW); float *gfx = (float *)malloc(sizeof(float) * outW);
     for (int ox = 0; ox < outW; ox++) { float u = clampf((srcX + ox + 0.5f) * f->wr / w - 0.5f, 0, (float)(f->wr - 1)); gx0[ox] = (int)u; gfx[ox] = u - gx0[ox]; }
     float *grow = (float *)malloc(sizeof(float) * f->wr * 3), *erow = f->erase ? (float *)malloc(sizeof(float) * f->wr) : NULL;
-    const float white[3] = {1, 1, 1};
+    static const float paperWhite[3] = {1, 1, 1};
+    const float *white = r.keep ? r.surf : paperWhite;                   /* the bare surface: white paper, or a kept surface's colour */
     for (int oy = 0; oy < outH; oy++) {
         int Y = srcY + oy; uint8_t *d = out + (size_t)oy * outStride; int rowIn = Y >= py0 && Y < py1;
         if (rowIn) {
@@ -738,6 +933,29 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
     free(grow); free(erow); free(gx0); free(gfx); free(tile); free(toneLUT);
 }
 
+/* Like cp_white_to_alpha, for any surface colour (r, g, b, 0..255): how far each pixel is from it, as a share of how
+   far it could be, becomes its opacity, and the colour is what it would be fully opaque over that surface. */
+void cp_color_to_alpha(uint8_t *rgba, int32_t w, int32_t h, int32_t stride, int32_t r, int32_t g, int32_t b) {
+    int s[3] = {r, g, b};
+    for (int y = 0; y < h; y++) {
+        uint8_t *p = rgba + (size_t)y * stride;
+        for (int x = 0; x < w; x++, p += 4) {
+            float al = 0;
+            for (int c = 0; c < 3; c++) {
+                float d = (float)(p[c] - s[c]), room = d > 0 ? 255.f - s[c] : (float)s[c];
+                if (room > 0) al = fmaxf(al, fabsf(d) / room);
+            }
+            if (al <= 1e-4f) { p[0] = (uint8_t)s[0]; p[1] = (uint8_t)s[1]; p[2] = (uint8_t)s[2]; p[3] = 0; continue; }
+            for (int c = 0; c < 3; c++) p[c] = (uint8_t)clampf(s[c] + (p[c] - s[c]) / al + 0.5f, 0, 255);
+            p[3] = (uint8_t)clampf(al * 255.f + 0.5f, 0, 255);
+        }
+    }
+}
+void cp_surface_to_alpha(const CPAnalysis *a, const CPTone *tone, uint8_t *rgba, int32_t w, int32_t h, int32_t stride) {
+    if (!a || !a->surface) { cp_white_to_alpha(rgba, w, h, stride); return; }
+    float s[3]; surface_out(a, tone, s);
+    cp_color_to_alpha(rgba, w, h, stride, (int)lroundf(s[0] * 255), (int)lroundf(s[1] * 255), (int)lroundf(s[2] * 255));
+}
 void cp_white_to_alpha(uint8_t *rgba, int32_t w, int32_t h, int32_t stride) {
     for (int y = 0; y < h; y++) {
         uint8_t *p = rgba + (size_t)y * stride;
@@ -861,17 +1079,95 @@ float cp_edge_score(const float *q, const uint8_t *rgba, int32_t w, int32_t h, i
     return total > 0 ? (float)(good / total) : 0;
 }
 
+/* average colour of a small square, 0..255 */
+static int rgb_at(const uint8_t *rgba, int w, int h, int stride, float x, float y, float *out) {
+    int xi = (int)x, yi = (int)y, r = imax(1, imax(w, h) / 400);
+    if (x < 0 || y < 0 || xi >= w || yi >= h) return 0;
+    double a[3] = {0, 0, 0}; int n = 0;
+    for (int yy = imax(0, yi - r); yy <= imin(h - 1, yi + r); yy++) for (int xx = imax(0, xi - r); xx <= imin(w - 1, xi + r); xx++) {
+        const uint8_t *p = rgba + (size_t)yy * stride + xx * 4; a[0] += p[0]; a[1] += p[1]; a[2] += p[2]; n++;
+    }
+    for (int c = 0; c < 3; c++) out[c] = (float)(a[c] / n);
+    return 1;
+}
+
+/* How well an outline sits on the edge of a surface of any colour: along each side, the share of samples whose
+   colour just inside differs clearly from just outside, and differs the same way as along the rest of that side
+   (a line cutting through artwork crosses many colours; the edge of a board or page has one colour inside and
+   much the same outside all along). */
+float cp_surface_score(const float *q, const uint8_t *rgba, int32_t w, int32_t h, int32_t stride) {
+    float cx = (q[0] + q[2] + q[4] + q[6]) / 4, cy = (q[1] + q[3] + q[5] + q[7]) / 4;
+    float dist = 0.02f * (float)imax(w, h);
+    double good = 0, total = 0;
+    enum { S = 24 };
+    for (int i = 0; i < 4; i++) {
+        float p0x = q[2 * i], p0y = q[2 * i + 1], p1x = q[2 * ((i + 1) % 4)], p1y = q[2 * ((i + 1) % 4) + 1];
+        float nx = -(p1y - p0y), ny = p1x - p0x, len = fmaxf(1e-6f, sqrtf(nx * nx + ny * ny));
+        nx /= len; ny /= len;
+        float diff[S][3]; int has[S], frame[S];
+        for (int k = 0; k < S; k++) {
+            float t = (k + 1) / (float)(S + 1), px = p0x + (p1x - p0x) * t, py = p0y + (p1y - p0y) * t;
+            float ax = nx, ay = ny;
+            if ((cx - px) * ax + (cy - py) * ay < 0) { ax = -ax; ay = -ay; }
+            float in[3], out[3];
+            has[k] = rgb_at(rgba, w, h, stride, px + ax * dist, py + ay * dist, in);
+            frame[k] = has[k] && !rgb_at(rgba, w, h, stride, px - ax * dist, py - ay * dist, out);
+            if (has[k] && !frame[k]) for (int c = 0; c < 3; c++) diff[k][c] = in[c] - out[c];
+        }
+        /* the side's typical difference: the per-channel median */
+        float med[3];
+        for (int c = 0; c < 3; c++) {
+            float v[S]; int m = 0; for (int k = 0; k < S; k++) if (has[k] && !frame[k]) v[m++] = diff[k][c];
+            for (int a = 1; a < m; a++) { float x = v[a]; int b = a - 1; while (b >= 0 && v[b] > x) { v[b + 1] = v[b]; b--; } v[b + 1] = x; }
+            med[c] = m ? v[m / 2] : 0;
+        }
+        float mlen = sqrtf(med[0] * med[0] + med[1] * med[1] + med[2] * med[2]);
+        for (int k = 0; k < S; k++) {
+            total += 1;
+            if (!has[k]) continue;
+            if (frame[k]) { good += 0.6; continue; }                       /* edge runs along the frame */
+            float dl = sqrtf(diff[k][0] * diff[k][0] + diff[k][1] * diff[k][1] + diff[k][2] * diff[k][2]);
+            if (dl < 20 || mlen < 20) continue;
+            float cosang = (diff[k][0] * med[0] + diff[k][1] * med[1] + diff[k][2] * med[2]) / (dl * mlen);
+            if (cosang > 0.75f && dl > 0.4f * mlen && dl < 2.5f * mlen) good += 1;
+        }
+    }
+    return total > 0 ? (float)(good / total) : 0;
+}
+
+/* Every outline worth considering, best first by cp_surface_score: the bright-paper one (cp_detect_page) and the
+   any-surface one. A paper outline that also scores well on brightness is kept unless the other is clearly better,
+   so white paper behaves as before. Returns how many (0-2) with their scores. */
+int32_t cp_page_candidates(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, float *quads, float *scores, int32_t *fills) {
+    float a[8], b[8]; int n = 0;
+    int32_t code = cp_detect_page(rgba, w, h, stride, a);
+    *fills = code == 0;
+    if (code == 1) {
+        float sa = cp_surface_score(a, rgba, w, h, stride), bright = cp_edge_score(a, rgba, w, h, stride);
+        if (bright > 0.3f) sa = fmaxf(sa, bright);                          /* white paper: as before */
+        memcpy(quads, a, sizeof a); scores[0] = sa; n = 1;
+    }
+    if (detect_surface(rgba, w, h, stride, b)) {
+        float sb = cp_surface_score(b, rgba, w, h, stride);
+        if (n == 1 && sb <= scores[0] + 0.15f) return n;                    /* the paper outline stays */
+        if (*fills && sb < 0.6f) return n;                                  /* paper filling the photo stays */
+        if (n == 1) { memcpy(quads + 8, quads, sizeof a); scores[1] = scores[0]; }
+        memcpy(quads, b, sizeof b); scores[0] = sb; n++;
+    }
+    return n;
+}
+
 int32_t cp_find_page(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, float *quad) {
     float full[8] = {0, 0, (float)w, 0, (float)w, (float)h, 0, (float)h};
-    float q[8];
-    int32_t code = cp_detect_page(rgba, w, h, stride, q);
-    if (code == 1 && cp_edge_score(q, rgba, w, h, stride) > 0.3f) {
+    float qs[16], sc[2]; int32_t fills = 0;
+    int32_t n = cp_page_candidates(rgba, w, h, stride, qs, sc, &fills);
+    if (n > 0 && sc[0] > 0.3f) {
         for (int i = 0; i < 4; i++) {
-            quad[2 * i] = clampf(q[2 * i], 0, (float)w);
-            quad[2 * i + 1] = clampf(q[2 * i + 1], 0, (float)h);
+            quad[2 * i] = clampf(qs[2 * i], 0, (float)w);
+            quad[2 * i + 1] = clampf(qs[2 * i + 1], 0, (float)h);
         }
         return 1;
     }
     memcpy(quad, full, sizeof full);
-    return code == 0 ? 0 : 2;
+    return fills ? 0 : 2;
 }

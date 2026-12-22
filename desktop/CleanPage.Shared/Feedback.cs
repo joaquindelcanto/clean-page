@@ -138,7 +138,7 @@ public static class Feedback
         {
             var jpeg = codec.EncodeJpeg(main, 85);
             if (jpeg.Length <= 1_850_000) out_["cleaned"] = Convert.ToBase64String(jpeg);
-            main.WhiteToAlpha();
+            main.SurfaceToAlpha(s.Analysis, page.Settings.Tone);
             foreach (var side in new[] { 1400, 1000, 700 })
             {
                 var png = codec.EncodePng(main.Shrunk(side));

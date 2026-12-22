@@ -227,7 +227,7 @@ enum Feedback {
             if let d = encode(s.originalFull(), png: false, sides: [4000, 3200, 2600, 2000, 1400, 900]) { out["original"] = d.base64EncodedString() }
             if let main = Engine.render(s, settings: r.settings, full: false, output: .main) {
                 if let d = encode(main.cgImage(), png: false, sides: [2400, 1600, 1000]) { out["cleaned"] = d.base64EncodedString() }
-                cp_white_to_alpha(main.ptr, Int32(main.width), Int32(main.height), Int32(main.stride))
+                Engine.makeTransparent(main, session: s, settings: r.settings)
                 if let d = encode(main.cgImage(alpha: true), png: true, sides: [1400, 1000, 700]) { out["transparent"] = d.base64EncodedString() }
             }
         }

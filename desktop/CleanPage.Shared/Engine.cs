@@ -204,7 +204,7 @@ public static unsafe class Engine
         written.Add(mainPath);
         if (png)
         {
-            main.WhiteToAlpha();
+            main.SurfaceToAlpha(s.Analysis, settings.Tone);
             string p = Path.Combine(dir, baseName + " transparent.png");
             if (Write(p, FileText.AddToPng(codec.EncodePng(main), fileTitle, caption, sig))) written.Add(p);
         }

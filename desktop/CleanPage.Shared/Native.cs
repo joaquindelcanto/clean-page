@@ -20,6 +20,8 @@ public struct CPAnalysis
     public int HasArt;
     public float PatchX, PatchY, PatchW, PatchH;
     public float CoverL, CoverR, CoverT, CoverB;
+    public int Surface;                              // 0 = white paper; 1 = a dark surface such as a chalkboard, kept in its colour (Dec 22, 2026)
+    public float SurfaceR, SurfaceG, SurfaceB;       // the bare surface's colour after cleaning (sRGB 0..1)
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -46,6 +48,7 @@ public static unsafe class Native
                                                          int srcX, int srcY, byte* o, int ow, int oh, int ostride, ref CPTone tone);
     [DllImport(Lib)] public static extern void cp_resize(byte* src, int sw, int sh, int sstride, byte* dst, int dw, int dh, int dstride);
     [DllImport(Lib)] public static extern void cp_white_to_alpha(byte* rgba, int w, int h, int stride);
+    [DllImport(Lib)] public static extern void cp_surface_to_alpha(ref CPAnalysis a, ref CPTone tone, byte* rgba, int w, int h, int stride);
 }
 
 /// A plain RGBA8 (sRGB) bitmap, top row first, 4 bytes per pixel, no padding.
@@ -97,10 +100,11 @@ public sealed unsafe class PixelBuffer
         return o;
     }
 
-    /// Turn white paper transparent, in place (the same step as the saved transparent PNG).
-    public void WhiteToAlpha()
+    /// Turn the bare surface transparent, in place (the same step as the saved transparent PNG): white paper, or a
+    /// kept surface such as a chalkboard, whose colour comes from the analysis and the tone it was rendered with.
+    public void SurfaceToAlpha(CPAnalysis a, CPTone tone)
     {
-        fixed (byte* p = Data) Native.cp_white_to_alpha(p, Width, Height, Stride);
+        fixed (byte* p = Data) Native.cp_surface_to_alpha(ref a, ref tone, p, Width, Height, Stride);
     }
 
     /// Set every alpha byte to 255 (codecs that read alpha would otherwise see uninitialised values).

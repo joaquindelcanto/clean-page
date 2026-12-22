@@ -447,7 +447,7 @@ public sealed class AppModel
             var buffer = Engine.Render(s, settings, full, kind, settings.PrintSpec);
             if (buffer != null)
             {
-                if (mode == ViewMode.Transparent) buffer.WhiteToAlpha();     // the same step the saved transparent PNG goes through
+                if (mode == ViewMode.Transparent) buffer.SurfaceToAlpha(s.Analysis, settings.Tone);     // the same step the saved transparent PNG goes through
                 else buffer.Opaque();
             }
             post(() =>
