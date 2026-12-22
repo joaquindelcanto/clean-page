@@ -36,6 +36,7 @@ final class CameraController: NSObject, ObservableObject {
     private var visionOrientation: CGImagePropertyOrientation = .right   // visionQueue only
     private var rotationAngle: CGFloat = 90
     private var misses = 0
+    private var recent: [[CGPoint]] = []          // the last few outlines found, newest last
     private var steadySince: Date?
     private var lastShot = Date.distantPast
     private var phoneStill = true
@@ -167,11 +168,24 @@ final class CameraController: NSObject, ObservableObject {
             return
         }
         misses = 0
+        recent.append(q)
+        if recent.count > 6 { recent.removeFirst() }
         let area = Engine.polygonArea(q)
         if pageSmall ? area > 0.45 : area < 0.38 { pageSmall.toggle() }
         if let old = quad, old.count == 4 {
             var moved: CGFloat = 0
             for i in 0..<4 { moved = max(moved, hypot(old[i].x - q[i].x, old[i].y - q[i].y)) }
+            // A big jump is believed only once most of the last few outlines agree with it. Apple's page finder
+            // can flip back and forth between two outlines (with and without a spiral binding, say), which made
+            // the outline jump about and kept the photo from being taken (user, Dec 22); a real move of the page
+            // or phone agrees with itself, and is followed a fraction of a second later.
+            if moved >= 0.02 {
+                let near = { (r: [CGPoint], d: CGFloat) in (0..<4).allSatisfy { hypot(r[$0].x - q[$0].x, r[$0].y - q[$0].y) < d } }
+                let before = Array(recent.dropLast())
+                let agreeing = before.filter { near($0, 0.02) }.count
+                let moving = before.count >= 2 && before.suffix(2).allSatisfy { near($0, 0.03) }   // a steady move
+                if agreeing < 3 && !moving { return }
+            }
             // small changes are mostly noise from the detector: follow them gently; real moves quickly
             let a: CGFloat = moved < 0.004 ? 0 : (moved < 0.02 ? 0.3 : 0.7)
             if a > 0 { quad = (0..<4).map { CGPoint(x: old[$0].x + (q[$0].x - old[$0].x) * a, y: old[$0].y + (q[$0].y - old[$0].y) * a) } }

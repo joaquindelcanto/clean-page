@@ -10,6 +10,8 @@ struct PageCheckView: View {
 
     @State private var showCorners = false
     @State private var showFeedback = false
+    @State private var closing = false          // Capture Page: the page zooms to fill the screen, the rest goes dark
+    @State private var showResult = false       // ... then the cleaned page fades in over it (Dec 22)
 
     private var ready: Bool { model.selection == check.id && model.hasSession && model.originalImage != nil }
 
@@ -18,13 +20,28 @@ struct PageCheckView: View {
             VStack(spacing: 0) {
                 GeometryReader { geo in
                     let rect = fitRect(model.photoSize, in: geo.size, inset: 16)
+                    let zoom = pageZoom(rect: rect, in: geo.size)
                     ZStack {
                         if ready, let image = model.originalImage {
-                            Image(decorative: image, scale: 1)
-                                .resizable()
-                                .frame(width: rect.width, height: rect.height)
-                                .position(x: rect.midX, y: rect.midY)
-                            outline(rect)
+                            ZStack {
+                                Image(decorative: image, scale: 1)
+                                    .resizable()
+                                    .frame(width: rect.width, height: rect.height)
+                                    .position(x: rect.midX, y: rect.midY)
+                                outline(rect).opacity(closing ? 0 : 1)
+                                outside(rect).opacity(closing ? 1 : 0)
+                            }
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .scaleEffect(closing ? zoom.scale : 1, anchor: zoom.anchor)
+                            .offset(closing ? zoom.offset : .zero)
+                            if let cleaned = model.preview, model.previewMode == .cleaned {
+                                let r2 = fitRect(CGSize(width: cleaned.width, height: cleaned.height), in: geo.size, inset: 16)
+                                Image(decorative: cleaned, scale: 1)
+                                    .resizable()
+                                    .frame(width: r2.width, height: r2.height)
+                                    .position(x: r2.midX, y: r2.midY)
+                                    .opacity(showResult ? 1 : 0)
+                            }
                         } else {
                             ProgressView()
                                 .controlSize(.large)
@@ -56,7 +73,7 @@ struct PageCheckView: View {
                     }
                     .modifier(GlassButton(prominent: false))
                     .tint(.white)
-                    Button { done(true) } label: {
+                    Button { capturePage() } label: {
                         Label("Capture Page", systemImage: "checkmark")
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 40)
@@ -68,6 +85,8 @@ struct PageCheckView: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
+                .opacity(closing ? 0 : 1)
+                .allowsHitTesting(!closing)
             }
             .background(Color(white: 0.07).ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
@@ -82,6 +101,7 @@ struct PageCheckView: View {
                         Image(systemName: "ellipsis")
                     }
                     .accessibilityLabel("More")
+                    .opacity(closing ? 0 : 1)
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -90,6 +110,54 @@ struct PageCheckView: View {
         .fullScreenCover(isPresented: $showCorners) { CornersView().environmentObject(model) }
         .sheet(isPresented: $showFeedback) { FeedbackView(pageID: check.id).environmentObject(model) }
         .interactiveDismissDisabled()
+    }
+
+    /// Capture Page: rather than jumping to the result, the page grows to fill the screen while the rest of the photo
+    /// goes dark, then the cleaned page fades in over it; then the screens behind close without sliding.
+    private func capturePage() {
+        let finish = {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { done(true) }
+        }
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.3)) { showResult = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { finish() }
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.5)) { closing = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { withAnimation(.easeInOut(duration: 0.4)) { showResult = true } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { finish() }
+    }
+
+    /// How to move the photo so the page's outline fills the screen: a scale about the outline's centre, then a shift
+    /// bringing that centre to the middle.
+    private func pageZoom(rect: CGRect, in size: CGSize) -> (scale: CGFloat, anchor: UnitPoint, offset: CGSize) {
+        let q = model.sessionQuad
+        guard q.count == 4, model.photoSize.width > 0, size.width > 0, size.height > 0 else { return (1, .center, .zero) }
+        let s = rect.width / model.photoSize.width
+        let xs = q.map { rect.minX + $0.x * s }, ys = q.map { rect.minY + $0.y * s }
+        let box = CGRect(x: xs.min()!, y: ys.min()!, width: max(1, xs.max()! - xs.min()!), height: max(1, ys.max()! - ys.min()!))
+        let target = fitRect(box.size, in: size, inset: 16)
+        let scale = target.width / box.width
+        return (scale, UnitPoint(x: box.midX / size.width, y: box.midY / size.height),
+                CGSize(width: size.width / 2 - box.midX, height: size.height / 2 - box.midY))
+    }
+
+    /// Black outside the page's outline (fades in as the page fills the screen).
+    private func outside(_ rect: CGRect) -> some View {
+        Canvas { ctx, size in
+            let q = model.sessionQuad
+            guard q.count == 4, model.photoSize.width > 0 else { return }
+            let s = rect.width / model.photoSize.width
+            var page = Path()
+            page.addLines(q.map { CGPoint(x: rect.minX + $0.x * s, y: rect.minY + $0.y * s) })
+            page.closeSubpath()
+            var all = Path(CGRect(origin: .zero, size: size).insetBy(dx: -2000, dy: -2000))
+            all.addPath(page)
+            ctx.fill(all, with: .color(Color(white: 0.07)), style: FillStyle(eoFill: true))
+        }
+        .allowsHitTesting(false)
     }
 
     /// The page as found: shaded outside, and an outline whose shades of blue keep flowing around it clockwise
