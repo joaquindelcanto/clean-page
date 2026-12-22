@@ -3,6 +3,7 @@
 # Run from the project folder, on the owner's Mac (Claude runs it through the Claude app's connection to the
 # folder). Needs the read-only key in .feedback/read-key (made by "macOS/Let Claude Read Feedback.command").
 #   tools/fetch-feedback.sh [status]     status: new (default), seen, done or all
+# To set a report's status, add a note or mark it replied: tools/update-feedback.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SERVER="https://clean-page-feedback.joaquin-delcanto.workers.dev"
@@ -26,5 +27,7 @@ for r in data:
         if os.path.exists(path): continue
         subprocess.run(["curl", "-fsS", "-H", "Authorization: Bearer " + key, "-o", path,
                         "https://clean-page-feedback.joaquin-delcanto.workers.dev/v1/reports/" + r["id"] + "/picture/" + kind], check=False)
-    print(r["created"][:16], r["kind"].ljust(8), r["status"].ljust(5), (r.get("pictures") or "-").ljust(28), d)
+    reply = ("replied" if r.get("replied") else "no reply yet") if r.get("contact") else "no email"
+    print(r["created"][:16], r["kind"].ljust(8), r["status"].ljust(5), reply.ljust(13), (r.get("pictures") or "-").ljust(28), d)
+    for n in r.get("notes") or []: print("    " + n["created"][:10], "Claude:" if n["author"] == "claude" else "You:", n["text"][:200])
 PY

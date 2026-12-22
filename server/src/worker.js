@@ -4,11 +4,15 @@
 //   POST /v1/reports            a report from the app (anyone; checked, size-limited, flood-limited)
 //   GET  /v1/reports            the reports, newest first (owner or reader: Authorization: Bearer <key>)
 //   GET  /v1/reports/<id>/picture/<kind>   a report's picture: original, cleaned or transparent (owner or reader)
-//   POST /v1/reports/<id>/status    {"status": "new" | "seen" | "done"} (owner only)
+//   POST /v1/reports/<id>/status    {"status": "new" | "seen" | "done"} (owner or Claude)
+//   POST /v1/reports/<id>/notes     {"text": "..."}: a note on what was done about it (owner or Claude)
+//   DELETE /v1/reports/<id>/notes/<n>   removes a note (owner only)
+//   POST /v1/reports/<id>/replied   {"replied": true | false}: whether the owner has replied to the sender (owner or Claude)
 //   GET  /admin                 a page for reading reports in a browser (asks for the owner's key)
 //
-// ADMIN_TOKEN (the owner's key) and READ_TOKEN (a read-only key, for Claude to read reports from the owner's Mac)
-// are Worker secrets set by the deploy workflow from GitHub's encrypted secrets; they are never in the code.
+// ADMIN_TOKEN (the owner's key) and READ_TOKEN (Claude's key, used from the owner's Mac: it can read reports, set
+// their status, add notes and mark them replied, but not remove anything) are Worker secrets set by the deploy
+// workflow from GitHub's encrypted secrets; they are never in the code.
 
 const KINDS = new Set(["bug", "idea", "question", "other"]);
 const STATUSES = new Set(["new", "seen", "done"]);
@@ -28,6 +32,12 @@ export default {
             if (m && request.method === "GET") return await picture(request, env, m[1].toLowerCase(), m[2] || "original");
             m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/status$/);
             if (m && request.method === "POST") return await setStatus(request, env, m[1].toLowerCase());
+            m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/notes$/);
+            if (m && request.method === "POST") return await addNote(request, env, m[1].toLowerCase());
+            m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/notes\/(\d+)$/);
+            if (m && request.method === "DELETE") return await removeNote(request, env, m[1].toLowerCase(), Number(m[2]));
+            m = path.match(/^\/v1\/reports\/([0-9a-fA-F-]{36})\/replied$/);
+            if (m && request.method === "POST") return await setReplied(request, env, m[1].toLowerCase());
             if (path === "/admin" && request.method === "GET") return adminPage();
             if (path === "/" && request.method === "GET") return text("Clean Page feedback. Send feedback from inside the app.");
             return text("Not found", 404);
@@ -110,14 +120,18 @@ async function list(request, env, url) {
     const since = url.searchParams.get("since") || "1970-01-01";
     const status = url.searchParams.get("status");
     const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || "200"), 1), 500);
-    let q = "SELECT id, created, kind, message, contact, platform, version, os, device, details, log, has_picture, status, " +
-            "(SELECT group_concat(kind) FROM attachments WHERE report_id = reports.id) AS pictures FROM reports WHERE created >= ?";
+    let q = "SELECT id, created, kind, message, contact, platform, version, os, device, details, log, has_picture, status, replied, " +
+            "(SELECT group_concat(kind) FROM attachments WHERE report_id = reports.id) AS pictures, " +
+            "(SELECT json_group_array(json_object('id', id, 'created', created, 'author', author, 'text', text)) " +
+            " FROM (SELECT * FROM notes WHERE report_id = reports.id ORDER BY created, id)) AS notes FROM reports WHERE created >= ?";
     const args = [since];
     if (status && STATUSES.has(status)) { q += " AND status = ?"; args.push(status); }
+    if (url.searchParams.get("reply") === "needed") q += " AND contact != '' AND replied IS NULL";
     q += " ORDER BY created DESC LIMIT ?";
     args.push(limit);
-    const rows = await env.DB.prepare(q).bind(...args).all();
-    return json({ reports: rows.results || [] });
+    const rows = (await env.DB.prepare(q).bind(...args).all()).results || [];
+    for (const r of rows) { try { r.notes = JSON.parse(r.notes || "[]"); } catch { r.notes = []; } }
+    return json({ reports: rows });
 }
 
 async function picture(request, env, id, kind) {
@@ -128,21 +142,66 @@ async function picture(request, env, id, kind) {
 }
 
 async function setStatus(request, env, id) {
-    if (!(await isOwner(request, env))) return json({ error: "Not allowed." }, 401);
-    let r;
-    try { r = await request.json(); } catch { return json({ error: "Couldn't read that." }, 400); }
-    if (!STATUSES.has(r.status)) return json({ error: "Unknown status." }, 400);
-    await env.DB.prepare("UPDATE reports SET status = ? WHERE id = ?").bind(r.status, id).run();
+    if (!(await isOwner(request, env, true))) return json({ error: "Not allowed." }, 401);
+    const r = await body(request);
+    if (!r || !STATUSES.has(r.status)) return json({ error: "Unknown status." }, 400);
+    const done = await env.DB.prepare("UPDATE reports SET status = ? WHERE id = ?").bind(r.status, id).run();
+    if (!done.meta || !done.meta.changes) return json({ error: "No such report." }, 404);
     return json({ ok: true });
 }
 
-/// The owner's key; with `reading`, the read-only key too (it can list reports and see pictures, nothing else).
-async function isOwner(request, env, reading = false) {
+// MARK: keeping track (owner or Claude)
+
+async function addNote(request, env, id) {
+    const who = await keyOf(request, env);
+    if (!who) return json({ error: "Not allowed." }, 401);
+    const r = await body(request);
+    const text = r && typeof r.text === "string" ? r.text.trim().slice(0, 4000) : "";
+    if (!text) return json({ error: "A note needs some text." }, 400);
+    if (!(await env.DB.prepare("SELECT 1 FROM reports WHERE id = ?").bind(id).first())) return json({ error: "No such report." }, 404);
+    const count = await env.DB.prepare("SELECT count(*) AS n FROM notes WHERE report_id = ?").bind(id).first();
+    if (count && count.n >= 100) return json({ error: "That report has as many notes as it can hold." }, 400);
+    await env.DB.prepare("INSERT INTO notes (report_id, created, author, text) VALUES (?, ?, ?, ?)")
+        .bind(id, new Date().toISOString(), who, text).run();
+    return json({ ok: true });
+}
+
+async function removeNote(request, env, id, note) {
+    if (!(await isOwner(request, env))) return json({ error: "Not allowed." }, 401);
+    await env.DB.prepare("DELETE FROM notes WHERE id = ? AND report_id = ?").bind(note, id).run();
+    return json({ ok: true });
+}
+
+async function setReplied(request, env, id) {
+    if (!(await isOwner(request, env, true))) return json({ error: "Not allowed." }, 401);
+    const r = await body(request);
+    if (!r || typeof r.replied !== "boolean") return json({ error: "Say replied: true or false." }, 400);
+    const done = await env.DB.prepare("UPDATE reports SET replied = ? WHERE id = ?").bind(r.replied ? new Date().toISOString() : null, id).run();
+    if (!done.meta || !done.meta.changes) return json({ error: "No such report." }, 404);
+    return json({ ok: true });
+}
+
+async function body(request) {
+    const length = Number(request.headers.get("content-length") || "0");
+    if (length > 20000) return null;
+    try { return await request.json(); } catch { return null; }
+}
+
+/// The owner's key; with `claude`, Claude's key too (it can read reports, set status, add notes and mark them
+/// replied; nothing else).
+async function isOwner(request, env, claude = false) {
+    const who = await keyOf(request, env);
+    return who === "owner" || (claude && who === "claude");
+}
+
+/// Whose key the request carries: "owner", "claude" or "".
+async function keyOf(request, env) {
     const header = request.headers.get("authorization") || "";
     const given = header.startsWith("Bearer ") ? header.slice(7) : "";
-    if (!given) return false;
-    if (await same(given, env.ADMIN_TOKEN)) return true;
-    return reading && (await same(given, env.READ_TOKEN));
+    if (!given) return "";
+    if (await same(given, env.ADMIN_TOKEN)) return "owner";
+    if (await same(given, env.READ_TOKEN)) return "claude";
+    return "";
 }
 
 // compares scrambled forms, so the time taken says nothing about the key
@@ -211,6 +270,14 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .checker { background: repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 0 0 / 16px 16px; border-radius: 6px; }
   body { max-width: 1100px; }
   .done { opacity: .55; }
+  .notes { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .note { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+  .note .who { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; padding-top: 1px; }
+  .note .text { white-space: pre-wrap; flex: 1; }
+  .note button { padding: 0 8px; font-size: 12px; }
+  textarea { font: inherit; width: 100%; box-sizing: border-box; min-height: 54px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  .replied { font-size: 14px; display: flex; gap: 6px; align-items: center; }
+  .needs { color: #d97706; font-weight: 600; }
   #login { max-width: 420px; }
 </style></head><body>
 <h1>Clean Page feedback</h1>
@@ -222,7 +289,7 @@ const ADMIN_HTML = `<!DOCTYPE html>
 </div>
 <div id="main" hidden>
   <div class="bar">
-    <select id="filter"><option value="">All</option><option value="new" selected>New</option><option value="seen">Seen</option><option value="done">Done</option></select>
+    <select id="filter"><option value="">All</option><option value="new" selected>New</option><option value="seen">Seen</option><option value="done">Done</option><option value="reply">Needs a reply</option></select>
     <button id="refresh">Refresh</button><span class="meta" id="count"></span><span style="flex:1"></span><button id="forget">Forget key</button>
   </div>
   <div id="list"></div>
@@ -248,7 +315,7 @@ async function api(path, options) {
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 async function load() {
   const status = $("filter").value;
-  const r = await api("/v1/reports" + (status ? "?status=" + status : ""));
+  const r = await api("/v1/reports" + (status === "reply" ? "?reply=needed" : status ? "?status=" + status : ""));
   const data = await r.json();
   const list = $("list"); list.textContent = "";
   $("count").textContent = data.reports.length + (data.reports.length === 1 ? " report" : " reports");
@@ -259,7 +326,16 @@ async function load() {
     head.append(el("span", "meta", new Date(rep.created).toLocaleString() + " · " + [rep.platform, rep.version, rep.os, rep.device].filter(Boolean).join(" · ")));
     card.append(head);
     card.append(el("div", "message", rep.message));
-    if (rep.contact) card.append(el("div", "meta", "Reply to: " + rep.contact));
+    if (rep.contact) {
+      // whether the owner has replied to the person who sent it
+      const line = el("label", "replied"), box = el("input"); box.type = "checkbox"; box.checked = !!rep.replied;
+      line.append(box, el("span", "", "Replied to " + rep.contact + (rep.replied ? " · " + new Date(rep.replied).toLocaleDateString() : "")));
+      if (!rep.replied && rep.status === "done") line.append(el("span", "needs", "· needs a reply"));
+      box.onchange = async () => { await api("/v1/reports/" + rep.id + "/replied", { method: "POST", body: JSON.stringify({ replied: box.checked }) }); load(); };
+      card.append(line);
+    } else {
+      card.append(el("div", "meta", "No email given, so no reply needed."));
+    }
     if (rep.details) { const d = el("details"); d.append(el("summary", "meta", "Details")); d.append(el("pre", "", rep.details)); card.append(d); }
     if (rep.log) { const d = el("details"); d.append(el("summary", "meta", "Problem log")); d.append(el("pre", "", rep.log)); card.append(d); }
     const kinds = (rep.pictures || "").split(",").filter(Boolean);
@@ -285,6 +361,26 @@ async function load() {
       bar.append(b);
     }
     card.append(bar);
+    // notes: what was done about it, by the owner ("You") or Claude
+    const notes = el("div", "notes");
+    notes.append(el("div", "meta", "Notes"));
+    for (const n of rep.notes || []) {
+      const row = el("div", "note");
+      row.append(el("span", "who", (n.author === "claude" ? "Claude" : "You") + " · " + new Date(n.created).toLocaleDateString()));
+      row.append(el("span", "text", n.text));
+      const x = el("button", "", "Remove"); x.title = "Remove this note";
+      x.onclick = async () => { if (confirm("Remove this note?")) { await api("/v1/reports/" + rep.id + "/notes/" + n.id, { method: "DELETE" }); load(); } };
+      row.append(x);
+      notes.append(row);
+    }
+    const area = el("textarea"); area.placeholder = "Add a note: what was done, what's left, what you told them…";
+    const add = el("button", "primary", "Add Note"); add.style.marginTop = "6px";
+    add.onclick = async () => {
+      const t = area.value.trim(); if (!t) return;
+      await api("/v1/reports/" + rep.id + "/notes", { method: "POST", body: JSON.stringify({ text: t }) }); load();
+    };
+    notes.append(area, add);
+    card.append(notes);
     list.append(card);
   }
 }

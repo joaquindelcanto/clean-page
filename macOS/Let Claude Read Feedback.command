@@ -1,8 +1,8 @@
 #!/bin/bash
 # One-time setup: lets Claude read feedback reports from your Mac. Double-click to run.
 #
-# Makes a READ-ONLY key for the feedback server: it can list reports and see their pictures, but can't change or
-# delete anything. The key is kept in two places only: your Mac's Keychain, and the file .feedback/read-key in this
+# Makes a key for Claude on the feedback server: it can list reports and see their pictures, set their status, add
+# notes and mark them replied, but can't delete anything. The key is kept in two places only: your Mac's Keychain, and the file .feedback/read-key in this
 # project folder, which git ignores, so it is never uploaded to GitHub. Claude reads reports with it through the
 # Claude app's connection to this folder (tools/fetch-feedback.sh). It also goes into GitHub's encrypted secrets,
 # so the server can recognise it.
@@ -18,9 +18,9 @@ if [ -z "$KEY" ]; then
     KEY="$(openssl rand -hex 32)"
     security add-generic-password -s "$SERVICE" -a "$USER" -w "$KEY" -U >/dev/null 2>&1 || {
         echo "The key couldn't be saved in your Keychain. Tell Claude."; pause "Press Return to close."; exit 1; }
-    echo "A new read-only key was made and saved in your Keychain as \"$SERVICE\"."
+    echo "A new key for Claude was made and saved in your Keychain as \"$SERVICE\"."
 else
-    echo "Using the read-only key already in your Keychain (\"$SERVICE\")."
+    echo "Using the key for Claude already in your Keychain (\"$SERVICE\")."
 fi
 mkdir -p .feedback
 ( umask 077; printf '%s' "$KEY" > .feedback/read-key )
