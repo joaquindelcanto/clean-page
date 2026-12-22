@@ -15,7 +15,8 @@ key = open(".feedback/read-key").read().strip()       # read here, never put on 
 
 def call(method, path, body=None):
     req = urllib.request.Request(SERVER + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                                          "User-Agent": "CleanPage-tools/1"})   # Cloudflare turns away Python's own name (error 1010)
     try:
         with urllib.request.urlopen(req, timeout=30) as r: return json.load(r)
     except urllib.error.HTTPError as e:
