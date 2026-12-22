@@ -39,12 +39,18 @@ struct PageCheckView: View {
                             model.discardNewPage(check.id)
                             done(false)
                         } label: {
-                            Label(check.fromCamera ? "Retake" : "Choose Another",
+                            Label(check.fromCamera ? "Retake" : "Other Photo",
                                   systemImage: check.fromCamera ? "arrow.counterclockwise" : "photo.on.rectangle.angled")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                                 .frame(maxWidth: .infinity, minHeight: 36)
                         }
                         Button { showCorners = true } label: {
-                            Label("Adjust Edges", systemImage: "perspective").frame(maxWidth: .infinity, minHeight: 36)
+                            // one short word, so both buttons stay on one line and the same size (Dec 22)
+                            Label("Adjust", systemImage: "perspective")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .frame(maxWidth: .infinity, minHeight: 36)
                         }
                         .disabled(!ready)
                     }
@@ -68,6 +74,8 @@ struct PageCheckView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button { showCorners = true } label: { Label("Adjust Edges", systemImage: "perspective") }
+                            .disabled(!ready)
                         Button { showFeedback = true } label: { Label("Report a Problem", systemImage: "exclamationmark.bubble") }
                             .disabled(!ready)
                     } label: {
