@@ -281,6 +281,7 @@ struct CameraScreen: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var camera = CameraController()
     @State private var showTips = false
+    @State private var checking: PageCheck?
 
     private static let yellow = Color(red: 1, green: 0.84, blue: 0.04)
     private static let green = Color(red: 0.2, green: 0.85, blue: 0.35)
@@ -304,7 +305,11 @@ struct CameraScreen: View {
         .onAppear {
             camera.autoCapture = model.autoCapture
             camera.onPhoto = { data, ext in
-                if model.addPhoto(data: data, fileExtension: ext) { dismiss() }
+                // before anything else, show where the page's edges were found (Dec 22)
+                if let id = model.addPhoto(data: data, fileExtension: ext) {
+                    camera.stop()
+                    checking = PageCheck(id: id, fromCamera: true)
+                }
             }
             camera.setInterfaceOrientation(currentOrientation())
             camera.start()
@@ -314,6 +319,17 @@ struct CameraScreen: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { camera.setInterfaceOrientation(currentOrientation()) }
         }
         .sheet(isPresented: $showTips) { tips }
+        .fullScreenCover(item: $checking) { check in
+            PageCheckView(check: check) { accepted in
+                checking = nil
+                if accepted {
+                    dismiss()
+                } else {
+                    camera.start()          // retake
+                }
+            }
+            .environmentObject(model)
+        }
     }
 
     private func currentOrientation() -> UIInterfaceOrientation {

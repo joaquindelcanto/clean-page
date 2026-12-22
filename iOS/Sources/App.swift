@@ -42,6 +42,17 @@ struct RootView: View {
         .fullScreenCover(isPresented: $model.showCamera, onDismiss: { model.cameraClosed() }) {
             CameraScreen().environmentObject(model)
         }
+        .fullScreenCover(item: $model.pageCheck) { check in
+            PageCheckView(check: check) { accepted in
+                model.pageCheck = nil
+                if accepted {
+                    model.pageCheckAccepted(check.id)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.showLibrary = true }   // choose another
+                }
+            }
+            .environmentObject(model)
+        }
         .fullScreenCover(item: $model.namingItem) { item in
             NamePageView(item: item).environmentObject(model)
         }

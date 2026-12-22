@@ -61,6 +61,12 @@ final class PhotoItem: ObservableObject, Identifiable {
     private func changed() { onChange?() }
 }
 
+/// A new page waiting for its edges to be checked (Dec 22): after the camera or the photo library.
+struct PageCheck: Identifiable {
+    let id: UUID
+    let fromCamera: Bool
+}
+
 enum RemovalRequest: Identifiable {
     case some([UUID])
     var id: String {
@@ -147,6 +153,7 @@ final class AppModel: ObservableObject {
     // What is on screen. Kept here so the camera, library and share sheet can be opened from anywhere.
     @Published var showCamera = false
     @Published var showLibrary = false
+    @Published var pageCheck: PageCheck?            // a photo from the library, edges to be checked
     @Published var showShare = false
     @Published var showGuide = false
     @Published var feedbackFor: FeedbackTarget?      // the Send Feedback form, about a page or not
@@ -334,12 +341,13 @@ final class AppModel: ObservableObject {
 
     /// Adds a photo (from the camera or the library) as a new project and opens it. Returns false if it can't be stored.
     @discardableResult
-    func addPhoto(data: Data, fileExtension: String) -> Bool {
+    @discardableResult
+    func addPhoto(data: Data, fileExtension: String) -> UUID? {
         let id = UUID()
         guard let file = ProjectStore.shared.storeOriginal(data, fileExtension: fileExtension, for: id) else {
             message = "The photo couldn't be saved. Is the iPhone full?"
             ProblemLog.note("Couldn't save a new photo")
-            return false
+            return nil
         }
         var record = ProjectRecord(id: id, name: Self.newName(), originalFileName: file)
         record.modified = Date()
@@ -350,13 +358,26 @@ final class AppModel: ObservableObject {
         loadThumbnail(item)
         viewMode = .cleaned
         selection = id
-        // ask for a name once the camera or photo picker has gone away
+        // check the page's edges first (the camera screen does that itself), then ask for a name once the camera
+        // or photo picker has gone away
         if showCamera {
             nameAfterCamera = item
         } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.namingItem = item }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.pageCheck = PageCheck(id: id, fromCamera: false) }
         }
-        return true
+        return id
+    }
+
+    /// The edges of a new page from the library were accepted: on to naming it.
+    func pageCheckAccepted(_ id: UUID) {
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.namingItem = item }
+    }
+
+    /// A new page whose photo is being retaken or chosen again: it goes, without asking.
+    func discardNewPage(_ id: UUID) {
+        if nameAfterCamera?.id == id { nameAfterCamera = nil }
+        confirmRemoval(.some([id]))
     }
 
     /// Media already used on pages, most used first, for suggestions while typing.
