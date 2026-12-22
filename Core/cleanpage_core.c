@@ -8,7 +8,7 @@
 #define TONE_N 16384
 #define TONE_MAX 1.5f
 
-struct CPField { int wr, hr; float *gain; float *erase; float *offset; };   /* offset: glare to take away (kept surfaces only) */
+struct CPField { int wr, hr; float *gain; float *erase; float *offset; float *bare; };   /* bare: away from all artwork (white paper only) */   /* offset: glare to take away (kept surfaces only) */
 
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static inline int imax(int a, int b) { return a > b ? a : b; }
@@ -677,7 +677,6 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             cmin[i] = 1.f - dmax;
         }
     }
-    free(lin);
 
     /* step past binding holes / table slivers */
     float *prof = (float *)malloc(sizeof(float) * n);
@@ -841,6 +840,43 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             f->erase[(size_t)(y + tT) * wr + x + tL] = e;
         }
         gauss_blur(f->erase, wr, hr, 1, 0.004f * n);
+        if (!keep) {
+            /* Bare paper well away from the artwork. Textured paper keeps its grain after cleaning, and where light
+               grazes it (often along the bottom of the page) the grain's shadows leave a grey, speckled band that
+               shows against the smooth paper continued into the margins (user, Dec 22). There, the render lifts
+               what is nearly white the rest of the way. */
+            f->bare = (float *)calloc(N, sizeof(float));
+            for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) f->bare[(size_t)(y + tT) * wr + x + tL] = artg[(size_t)y * tw + x] > 0 ? 0.f : 1.f;
+            minmax(f->bare, wr, hr, 1, oddi(0.01f * n), 0);                     /* a little further from the artwork */
+            {   /* and not where there are light marks too faint to count as artwork above (light coloured-pencil
+                   hatching inside a globe): coloured, or a little darker than paper, in more than a few spots */
+                float *mk = (float *)malloc(sizeof(float) * N);
+                for (size_t i = 0; i < N; i++) mk[i] = chroma[i] > 0.05f || cmin[i] < 0.85f ? 1.f : 0.f;
+                gauss_blur(mk, wr, hr, 1, 0.012f * n);
+                for (size_t i = 0; i < N; i++) f->bare[i] *= clampf((0.08f - mk[i]) / 0.05f, 0, 1);
+                free(mk);
+            }
+            gauss_blur(f->bare, wr, hr, 1, 0.006f * n);
+            /* The bare paper's level and tint, region by region: where it is still below white (deep grain, a
+               tint of reflected light), the light there was misjudged, so raise everything there, gently. Judged
+               only from bare paper away from the artwork, and applied only where there is plenty of it nearby (so
+               a small signature in that area is corrected with it, but not the inside of a large painted area). */
+            float *lc = (float *)malloc(sizeof(float) * N * 4);
+            for (size_t i = 0; i < N; i++) {
+                float w = f->bare[i] > 0.5f && cmin[i] > 0.80f ? 1.f : 0.f;
+                for (int c = 0; c < 3; c++) lc[4 * i + c] = w * clampf(lin[3 * i + c] * f->gain[3 * i + c], 0, 1.2f);
+                lc[4 * i + 3] = w;
+            }
+            gauss_blur(lc, wr, hr, 4, 0.03f * n);
+            for (size_t i = 0; i < N; i++) {
+                float wgt = lc[4 * i + 3], b = clampf((wgt - 0.10f) / 0.30f, 0, 1); if (b <= 0) continue;
+                for (int c = 0; c < 3; c++) {
+                    float k = clampf(wgt / lc[4 * i + c], 1.f, 1.12f);       /* only ever brighter, by at most 12% */
+                    f->gain[3 * i + c] *= 1.f + (k - 1.f) * b;
+                }
+            }
+            free(lc);
+        }
     }
     /* largest square of bare paper (bright, away from ink): used to continue the paper into margins */
     {
@@ -859,10 +895,10 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             out->patchX = (float)x0 / wr; out->patchY = (float)y0 / hr; out->patchW = (float)sz / wr; out->patchH = (float)sz / hr;
         }
     }
-    free(junk); free(artg); free(lab); free(raw); free(ink); free(cmin); free(chroma); free(pre); free(M);
+    free(junk); free(artg); free(lab); free(raw); free(ink); free(cmin); free(chroma); free(pre); free(M); free(lin);
     return f;
 }
-void cp_field_free(CPField *f) { if (!f) return; free(f->gain); free(f->erase); free(f->offset); free(f); }
+void cp_field_free(CPField *f) { if (!f) return; free(f->gain); free(f->erase); free(f->offset); free(f->bare); free(f); }
 
 /* ------------------------------------------------------------------ layout */
 /* Grow (or, when the artwork runs off both opposite sides, trim) a region to the proportion asp = width / height.
@@ -919,6 +955,7 @@ static void surface_out(const CPAnalysis *a, const CPTone *tone, float *o) {
 typedef struct {
     const CPField *f; const uint8_t *rgba; int w, h, stride; const float *linLUT; const float *toneLUT; float sat;
     int keep; float surf[3], near0, near1;        /* a kept surface: its colour, and how close counts as bare surface */
+    float lift;                                   /* how strongly nearly-white bare paper is made white (0..1) */
 } RCtx;
 static inline void finish_px(const RCtx *r, float lr, float lg, float lb, float *o) {
     float sc = (TONE_N - 1) / TONE_MAX;
@@ -934,6 +971,15 @@ static inline void finish_px(const RCtx *r, float lr, float lg, float lb, float 
         for (int c = 0; c < 3; c++) o[c] += (r->surf[c] - o[c]) * k;
     }
 }
+/* bare paper: nearly white becomes white (b = how bare, 0..1) */
+static inline void lift_bare(const RCtx *r, float b, float *o) {
+    if (b <= 0.001f || r->lift <= 0) return;
+    /* only near-white grey: paper grain is the paper's own colour, while light colour (coloured pencil hatching, a
+       pale wash) and anything darker are left alone */
+    float m = fminf(o[0], fminf(o[1], o[2])), chroma = fmaxf(o[0], fmaxf(o[1], o[2])) - m;
+    float k = clampf((m - 0.85f) / 0.10f, 0, 1) * clampf((0.035f - chroma) / 0.02f, 0, 1) * b * r->lift;
+    for (int c = 0; c < 3; c++) o[c] += (1.f - o[c]) * k;
+}
 static void clean_at(const RCtx *r, int X, int Y, float *o) {      /* slow path: any page pixel */
     const CPField *f = r->f;
     float u = clampf((X + 0.5f) * f->wr / r->w - 0.5f, 0, (float)(f->wr - 1)), v = clampf((Y + 0.5f) * f->hr / r->h - 0.5f, 0, (float)(f->hr - 1));
@@ -946,6 +992,7 @@ static void clean_at(const RCtx *r, int X, int Y, float *o) {      /* slow path:
         for (int c = 0; c < 3; c++) l[c] = fmaxf(0, l[c] - ((o00[c] * (1 - fx) + o01[c] * fx) * (1 - fy) + (o10[c] * (1 - fx) + o11[c] * fx) * fy));
     }
     finish_px(r, l[0], l[1], l[2], o);
+    if (f->bare) lift_bare(r, (f->bare[(size_t)y0 * f->wr + x0] * (1 - fx) + f->bare[(size_t)y0 * f->wr + x1] * fx) * (1 - fy) + (f->bare[(size_t)y1 * f->wr + x0] * (1 - fx) + f->bare[(size_t)y1 * f->wr + x1] * fx) * fy, o);
 }
 
 void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32_t w, int32_t h, int32_t stride,
@@ -954,7 +1001,8 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
     float *toneLUT = (float *)malloc(sizeof(float) * TONE_N);
     for (int i = 0; i < TONE_N; i++) toneLUT[i] = tone_curve(lin_to_srgb(i * TONE_MAX / (TONE_N - 1)), tone);
     RCtx r = {f, rgba, w, h, stride, linLUT, toneLUT, tone->saturation, a->surface != 0,
-              {a->surfaceR, a->surfaceG, a->surfaceB}, 1.f - tone->knee1, 1.f - tone->knee0};
+              {a->surfaceR, a->surfaceG, a->surfaceB}, 1.f - tone->knee1, 1.f - tone->knee0,
+              clampf(0.3f + (0.975f - tone->knee0) / 0.12f, 0, 1)};        /* follows the whitening setting */
     if (r.keep) surface_out(a, tone, r.surf);
     int tl = (int)lroundf(a->trimL * w), tr = (int)lroundf(a->trimR * w), tt = (int)lroundf(a->trimT * h), tb = (int)lroundf(a->trimB * h);
     int px0 = tl, py0 = tt, px1 = w - tr, py1 = h - tb;                     /* usable page */
@@ -974,6 +1022,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
     for (int ox = 0; ox < outW; ox++) { float u = clampf((srcX + ox + 0.5f) * f->wr / w - 0.5f, 0, (float)(f->wr - 1)); gx0[ox] = (int)u; gfx[ox] = u - gx0[ox]; }
     float *grow = (float *)malloc(sizeof(float) * f->wr * 3), *erow = f->erase ? (float *)malloc(sizeof(float) * f->wr) : NULL;
     float *orow = f->offset ? (float *)malloc(sizeof(float) * f->wr * 3) : NULL;
+    float *brow = f->bare ? (float *)malloc(sizeof(float) * f->wr) : NULL;
     static const float paperWhite[3] = {1, 1, 1};
     const float *white = r.keep ? r.surf : paperWhite;                   /* the bare surface: white paper, or a kept surface's colour */
     for (int oy = 0; oy < outH; oy++) {
@@ -982,6 +1031,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
             float v = clampf((Y + 0.5f) * f->hr / h - 0.5f, 0, (float)(f->hr - 1)); int y0 = (int)v, y1 = imin(y0 + 1, f->hr - 1); float fy = v - y0;
             const float *g0 = f->gain + (size_t)y0 * f->wr * 3, *g1 = f->gain + (size_t)y1 * f->wr * 3;
             for (int k = 0; k < f->wr * 3; k++) grow[k] = g0[k] * (1 - fy) + g1[k] * fy;
+            if (brow) { const float *b0 = f->bare + (size_t)y0 * f->wr, *b1 = f->bare + (size_t)y1 * f->wr; for (int k = 0; k < f->wr; k++) brow[k] = b0[k] * (1 - fy) + b1[k] * fy; }
             if (orow) { const float *o0 = f->offset + (size_t)y0 * f->wr * 3, *o1 = f->offset + (size_t)y1 * f->wr * 3; for (int k = 0; k < f->wr * 3; k++) orow[k] = o0[k] * (1 - fy) + o1[k] * fy; }
             if (erow) { const float *e0 = f->erase + (size_t)y0 * f->wr, *e1 = f->erase + (size_t)y1 * f->wr; for (int k = 0; k < f->wr; k++) erow[k] = e0[k] * (1 - fy) + e1[k] * fy; }
         }
@@ -998,6 +1048,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
                     finish_px(&r, l[0], l[1], l[2], c);
                 } else
                 finish_px(&r, linLUT[p[0]] * (ga[0] * (1 - fx) + gb[0] * fx), linLUT[p[1]] * (ga[1] * (1 - fx) + gb[1] * fx), linLUT[p[2]] * (ga[2] * (1 - fx) + gb[2] * fx), c);
+                if (brow) lift_bare(&r, brow[x0] * (1 - fx) + brow[x1] * fx, c);
                 float wt = 1;
                 if (fl) wt = fminf(wt, (X - px0 + 0.5f) / F); if (frr) wt = fminf(wt, (px1 - X - 0.5f) / F);
                 if (ft) wt = fminf(wt, (Y - py0 + 0.5f) / F); if (fb) wt = fminf(wt, (py1 - Y - 0.5f) / F);
@@ -1007,7 +1058,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
             d[4 * ox] = (uint8_t)(c[0] * 255.f + 0.5f); d[4 * ox + 1] = (uint8_t)(c[1] * 255.f + 0.5f); d[4 * ox + 2] = (uint8_t)(c[2] * 255.f + 0.5f); d[4 * ox + 3] = 255;
         }
     }
-    free(grow); free(erow); free(orow); free(gx0); free(gfx); free(tile); free(toneLUT);
+    free(grow); free(erow); free(orow); free(brow); free(gx0); free(gfx); free(tile); free(toneLUT);
 }
 
 /* Like cp_white_to_alpha, for any surface colour (r, g, b, 0..255): how far each pixel is from it, as a share of how
