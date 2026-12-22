@@ -88,36 +88,9 @@ struct PageCheckView: View {
     /// (still, when Reduce Motion is on).
     private func outline(_ rect: CGRect) -> some View {
         TimelineView(.animation(paused: reduceMotion)) { timeline in
+            let phase: Double = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate / Self.lap
             Canvas { ctx, _ in
-                let q = model.sessionQuad
-                guard q.count == 4, model.photoSize.width > 0 else { return }
-                let s = rect.width / model.photoSize.width
-                let pts = q.map { CGPoint(x: rect.minX + $0.x * s, y: rect.minY + $0.y * s) }   // clockwise from top left
-                var page = Path()
-                page.addLines(pts)
-                page.closeSubpath()
-                var shade = Path(rect)
-                shade.addPath(page)
-                ctx.fill(shade, with: .color(.black.opacity(0.5)), style: FillStyle(eoFill: true))
-
-                let lengths = (0..<4).map { i in hypot(pts[(i + 1) % 4].x - pts[i].x, pts[(i + 1) % 4].y - pts[i].y) }
-                let total = max(lengths.reduce(0, +), 1)
-                let phase = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate / Self.lap
-                let pieces = 160
-                var walked: CGFloat = 0
-                for i in 0..<4 {
-                    let a = pts[i], b = pts[(i + 1) % 4]
-                    let n = max(2, Int((CGFloat(pieces) * lengths[i] / total).rounded()))
-                    for k in 0..<n {
-                        let t0 = CGFloat(k) / CGFloat(n), t1 = CGFloat(k + 1) / CGFloat(n)
-                        var seg = Path()
-                        seg.move(to: CGPoint(x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0))
-                        seg.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t1, y: a.y + (b.y - a.y) * t1))
-                        let along = Double((walked + lengths[i] * (t0 + t1) / 2) / total)
-                        ctx.stroke(seg, with: .color(Self.shade(along - phase)), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                    }
-                    walked += lengths[i]
-                }
+                Self.draw(in: &ctx, quad: model.sessionQuad, photoSize: model.photoSize, rect: rect, phase: phase)
             }
         }
         .allowsHitTesting(false)
@@ -125,6 +98,41 @@ struct PageCheckView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static func draw(in ctx: inout GraphicsContext, quad q: [CGPoint], photoSize: CGSize, rect: CGRect, phase: Double) {
+        guard q.count == 4, photoSize.width > 0 else { return }
+        let s: CGFloat = rect.width / photoSize.width
+        let pts: [CGPoint] = q.map { CGPoint(x: rect.minX + $0.x * s, y: rect.minY + $0.y * s) }   // clockwise from top left
+        var page = Path()
+        page.addLines(pts)
+        page.closeSubpath()
+        var shadeOutside = Path(rect)
+        shadeOutside.addPath(page)
+        ctx.fill(shadeOutside, with: .color(.black.opacity(0.5)), style: FillStyle(eoFill: true))
+
+        var lengths: [CGFloat] = []
+        for i in 0..<4 {
+            let a = pts[i], b = pts[(i + 1) % 4]
+            lengths.append(hypot(b.x - a.x, b.y - a.y))
+        }
+        let total: CGFloat = max(lengths.reduce(0, +), 1)
+        let pieces: CGFloat = 160
+        let style = StrokeStyle(lineWidth: 3.5, lineCap: .round)
+        var walked: CGFloat = 0
+        for i in 0..<4 {
+            let a = pts[i], b = pts[(i + 1) % 4]
+            let n = max(2, Int((pieces * lengths[i] / total).rounded()))
+            for k in 0..<n {
+                let t0 = CGFloat(k) / CGFloat(n), t1 = CGFloat(k + 1) / CGFloat(n)
+                var seg = Path()
+                seg.move(to: CGPoint(x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0))
+                seg.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t1, y: a.y + (b.y - a.y) * t1))
+                let along = Double((walked + lengths[i] * (t0 + t1) / 2) / total)
+                ctx.stroke(seg, with: .color(shade(along - phase)), style: style)
+            }
+            walked += lengths[i]
+        }
+    }
 
     /// Seconds for the light to go once around the page.
     private static let lap = 2.6

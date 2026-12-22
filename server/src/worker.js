@@ -276,7 +276,8 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .note .text { white-space: pre-wrap; flex: 1; }
   .note button { padding: 0 8px; font-size: 12px; }
   textarea { font: inherit; width: 100%; box-sizing: border-box; min-height: 54px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
-  .replied { font-size: 14px; display: flex; gap: 6px; align-items: center; }
+  .replied { font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  .replied button { padding: 3px 10px; font-size: 13px; }
   .needs { color: #d97706; font-weight: 600; }
   #login { max-width: 420px; }
 </style></head><body>
@@ -328,10 +329,20 @@ async function load() {
     card.append(el("div", "message", rep.message));
     if (rep.contact) {
       // whether the owner has replied to the person who sent it
-      const line = el("label", "replied"), box = el("input"); box.type = "checkbox"; box.checked = !!rep.replied;
-      line.append(box, el("span", "", "Replied to " + rep.contact + (rep.replied ? " · " + new Date(rep.replied).toLocaleDateString() : "")));
-      if (!rep.replied && rep.status === "done") line.append(el("span", "needs", "· needs a reply"));
-      box.onchange = async () => { await api("/v1/reports/" + rep.id + "/replied", { method: "POST", body: JSON.stringify({ replied: box.checked }) }); load(); };
+      const line = el("div", "replied");
+      const mark = async (replied) => { await api("/v1/reports/" + rep.id + "/replied", { method: "POST", body: JSON.stringify({ replied }) }); load(); };
+      if (rep.replied) {
+        line.append(el("span", "", "✓ Replied to " + rep.contact + " · " + new Date(rep.replied).toLocaleDateString()));
+        const undo = el("button", "", "Mark as Not Replied");
+        undo.onclick = () => { if (confirm("Mark this report as not replied yet?")) mark(false); };
+        line.append(undo);
+      } else {
+        line.append(el("span", "", "Reply to: " + rep.contact));
+        if (rep.status === "done") line.append(el("span", "needs", "· needs a reply"));
+        const b = el("button", "", "Mark as Replied");
+        b.onclick = () => { if (confirm("Mark as replied to " + rep.contact + "?")) mark(true); };
+        line.append(b);
+      }
       card.append(line);
     } else {
       card.append(el("div", "meta", "No email given, so no reply needed."));
