@@ -339,7 +339,7 @@ final class AppModel: ObservableObject {
         return "Page " + f.string(from: Date())
     }
 
-    /// Adds a photo (from the camera or the library) as a new project and opens it. Returns false if it can't be stored.
+    /// Adds a photo (from the camera or the library) as a new project and opens it. Returns its ID, or nil if it can't be stored.
     @discardableResult
     func addPhoto(data: Data, fileExtension: String) -> UUID? {
         let id = UUID()
