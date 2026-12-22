@@ -17,6 +17,12 @@ final class CameraController: NSObject, ObservableObject {
     @Published var capturing = false
     @Published var flash = false
     @Published var portrait = true                    // the picture is taller than wide
+    /// iPhone: how far to turn the buttons and words so they read the right way up as the phone is turned (0, 90 or
+    /// -90 degrees, clockwise), as in Apple's Camera. The screen itself stays upright, and the photo is taken the
+    /// way the phone is held: landscape when held sideways. (Dec 22)
+    @Published var uiRotation: Double = 0
+    @Published var pageSmall = false                 // the page fills little of the frame: closer gives more detail
+    var followsDevice = UIDevice.current.userInterfaceIdiom == .phone
     var autoCapture = true
     var onPhoto: ((Data, String) -> Void)?
 
@@ -37,6 +43,7 @@ final class CameraController: NSObject, ObservableObject {
     private var configured = false
 
     static let holdTime = 1.0                          // seconds the page must stay still before an automatic photo
+    static let smallHoldTime = 2.5                     // longer while the page is small, to give time to move closer
 
     func start() {
         startMotion()
@@ -77,6 +84,26 @@ final class CameraController: NSObject, ObservableObject {
     }
 
     var previewAngle: CGFloat { rotationAngle }
+
+    /// The angle the photo is taken at: the screen's, turned the way the phone is held.
+    private var photoAngle: CGFloat {
+        var a = rotationAngle - CGFloat(uiRotation)
+        while a < 0 { a += 360 }
+        while a >= 360 { a -= 360 }
+        return a
+    }
+
+    /// Which way up the phone is held, from gravity (x to the right of the screen, y up it). Like Apple's Camera it
+    /// keeps the last direction while the phone lies flat, and changes only once the phone is clearly turned.
+    private func followDevice(_ g: CMAcceleration) {
+        guard followsDevice, (g.x * g.x + g.y * g.y).squareRoot() > 0.25 else { return }
+        let angle = atan2(g.x, -g.y) * 180 / .pi          // 0 upright, 90 turned clockwise, -90 anticlockwise
+        guard abs(angle) < 135 else { return }             // upside down: keep the last direction
+        let nearest: Double = angle > 45 ? 90 : (angle < -45 ? -90 : 0)
+        guard abs(angle - nearest) < 35 else { return }   // near the boundary: wait
+        let turn = -nearest                                 // turned clockwise → words turn back anticlockwise
+        if turn != uiRotation { withAnimation(.easeInOut(duration: 0.3)) { uiRotation = turn } }
+    }
 
     private func configure() {
         sessionQueue.async {
@@ -124,6 +151,7 @@ final class CameraController: NSObject, ObservableObject {
             self.nearlyFlat = g.z < -0.8                       // camera facing down, as over a page on a table
             self.tilt = CGPoint(x: g.x, y: -g.y)
             self.level = self.nearlyFlat && (g.x * g.x + g.y * g.y).squareRoot() < 0.06
+            self.followDevice(g)
             let r = m.rotationRate
             self.phoneStill = (r.x * r.x + r.y * r.y + r.z * r.z).squareRoot() < 0.3
         }
@@ -139,6 +167,8 @@ final class CameraController: NSObject, ObservableObject {
             return
         }
         misses = 0
+        let area = Engine.polygonArea(q)
+        if pageSmall ? area > 0.45 : area < 0.38 { pageSmall.toggle() }
         if let old = quad, old.count == 4 {
             var moved: CGFloat = 0
             for i in 0..<4 { moved = max(moved, hypot(old[i].x - q[i].x, old[i].y - q[i].y)) }
@@ -152,8 +182,9 @@ final class CameraController: NSObject, ObservableObject {
         }
         let held = steadySince.map { now.timeIntervalSince($0) } ?? 0
         steady = held > 0.25
-        holdProgress = autoCapture ? min(1, held / Self.holdTime) : 0
-        if autoCapture && held >= Self.holdTime && now.timeIntervalSince(lastShot) > 3 { capture() }
+        let needed = pageSmall ? Self.smallHoldTime : Self.holdTime
+        holdProgress = autoCapture ? min(1, held / needed) : 0
+        if autoCapture && held >= needed && now.timeIntervalSince(lastShot) > 3 { capture() }
     }
 
     func capture() {
@@ -174,7 +205,11 @@ final class CameraController: NSObject, ObservableObject {
         settings.photoQualityPrioritization = .quality
         withAnimation(.easeOut(duration: 0.1)) { flash = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { withAnimation(.easeIn(duration: 0.25)) { self.flash = false } }
-        sessionQueue.async { self.photoOutput.capturePhoto(with: settings, delegate: self) }
+        let angle = photoAngle
+        sessionQueue.async {
+            if let c = self.photoOutput.connection(with: .video), c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
+        }
     }
 }
 
@@ -292,6 +327,7 @@ struct CameraScreen: View {
         HStack {
             Button { dismiss() } label: {
                 Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                    .rotationEffect(.degrees(camera.uiRotation))
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(.white.opacity(0.16)))
             }
@@ -307,6 +343,7 @@ struct CameraScreen: View {
                     .padding(.horizontal, 12)
                     .frame(height: 32)
                     .background(Capsule().fill(model.autoCapture ? Self.yellow : .white.opacity(0.16)))
+                    .rotationEffect(.degrees(camera.uiRotation))
             }
             .accessibilityLabel(model.autoCapture ? "Automatic photo is on" : "Automatic photo is off")
         }
@@ -328,6 +365,9 @@ struct CameraScreen: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(Capsule().fill(.black.opacity(0.55)))
+            .frame(maxWidth: camera.uiRotation == 0 ? nil : 300)
+            .fixedSize(horizontal: false, vertical: true)
+            .rotationEffect(.degrees(camera.uiRotation))
             .padding(.horizontal, 24)
             .allowsHitTesting(false)
             .animation(.easeInOut(duration: 0.2), value: hint)
@@ -350,7 +390,9 @@ struct CameraScreen: View {
                 outline
                 if camera.nearlyFlat { levelIndicator }
                 // the guidance sits in the middle, where the eye is while aiming
-                prompt.offset(y: camera.nearlyFlat ? 70 : 0)
+                // (below it as the words read, whichever way the phone is turned)
+                prompt.offset(x: camera.nearlyFlat ? -70 * sin(camera.uiRotation * .pi / 180) : 0,
+                              y: camera.nearlyFlat ? 70 * cos(camera.uiRotation * .pi / 180) : 0)
                 if camera.flash { Color.white }
             }
         }
@@ -389,6 +431,7 @@ struct CameraScreen: View {
                 .background(Color(white: 0.15))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.7), lineWidth: 2))
+                .rotationEffect(.degrees(camera.uiRotation))
             }
             .accessibilityLabel("Choose from Library instead")
             Spacer()
@@ -408,6 +451,7 @@ struct CameraScreen: View {
             Spacer()
             Button { showTips = true } label: {
                 Image(systemName: "lightbulb").font(.title3)
+                    .rotationEffect(.degrees(camera.uiRotation))
                     .frame(width: 52, height: 52)
                     .background(Circle().fill(.white.opacity(0.16)))
             }
@@ -427,6 +471,7 @@ struct CameraScreen: View {
         }
         guard camera.quad != nil else { return "Fit the whole page in the frame" }
         if camera.nearlyFlat && !camera.level { return "Tilt until the dot is centered" }
+        if camera.pageSmall { return "Move closer, so the page fills the frame" }
         if model.autoCapture { return camera.steady ? "Hold still…" : "Page found · hold still" }
         return "Page found · tap the button"
     }
@@ -451,6 +496,8 @@ struct CameraScreen: View {
             List {
                 Label("Shoot in soft, even daylight, without flash.", systemImage: "sun.max")
                 Label("Hold the phone straight above the page. When the dot sits in the middle of the circle, the phone is level.", systemImage: "camera")
+                Label("Bring the phone close, so the page fills most of the frame: the closer it is, the more detail the photo keeps.", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label("Turn the phone sideways for a landscape page, as with the Camera app.", systemImage: "rotate.right")
                 Label("Fit the whole page in the frame. The yellow outline shows the page Clean Page found; it turns green when the phone is still and level.", systemImage: "viewfinder")
                 Label("Lay the page flat on a darker surface, so its edges stand out.", systemImage: "doc")
                 Label("With AUTO on, the photo is taken by itself once the page is found and you hold still.", systemImage: "timer")
