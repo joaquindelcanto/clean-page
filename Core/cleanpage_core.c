@@ -369,11 +369,18 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
        own surroundings. Paper takes the colour of the light falling on it, which changes only gradually across
        the page, so a "paper" pixel whose colour (the balance of its channels) differs from the paper around it is
        artwork, not paper (user, Dec 21: a light pink sky whitened in one spot). Twice, as the first reference
-       can still include some of the wash. */
+       can still include some of the wash.
+       The paper colour to compare with is taken only from where paper is plentiful: inside a large painted area
+       the pale spots that pass the tests are scattered, and letting them set the reference made the wash look
+       like paper (user, Dec 22: pale blue watercolour whitened in blotches). */
     {
-        float *ref = (float *)malloc(sizeof(float) * N * 4);
+        float *ref = (float *)malloc(sizeof(float) * N * 4), *dens = (float *)malloc(sizeof(float) * N);
         for (int it = 0; it < 2; it++) {
-            for (size_t i = 0; i < N; i++) { float m = M[i]; ref[4 * i] = den[3 * i] * m; ref[4 * i + 1] = den[3 * i + 1] * m; ref[4 * i + 2] = den[3 * i + 2] * m; ref[4 * i + 3] = m; }
+            memcpy(dens, M, sizeof(float) * N); gauss_blur(dens, wr, hr, 1, 0.015f * n);
+            for (size_t i = 0; i < N; i++) {
+                float m = M[i] * clampf((dens[i] - 0.45f) / 0.25f, 0, 1);
+                ref[4 * i] = den[3 * i] * m; ref[4 * i + 1] = den[3 * i + 1] * m; ref[4 * i + 2] = den[3 * i + 2] * m; ref[4 * i + 3] = m;
+            }
             gauss_blur(ref, wr, hr, 4, 0.08f * n);
             for (size_t i = 0; i < N; i++) {
                 if (M[i] <= 0 || ref[4 * i + 3] < 1e-3f) continue;
@@ -383,7 +390,7 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
                 if (fabsf(rg) > 0.10f || fabsf(bg) > 0.10f) M[i] = 0;
             }
         }
-        free(ref);
+        free(ref); free(dens);
     }
     free(Y); free(mu); free(m2); free(closed);
 
