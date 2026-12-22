@@ -594,6 +594,13 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
         free(zone);
     }
     free(den);
+    if (keep) {     /* a kept surface comes out at its typical colour across the page, not that of its commonest (often darkest) part */
+        for (int c = 0; c < 3; c++) {
+            int *hh = (int *)calloc(2000, sizeof(int));
+            for (size_t i = 0; i < N; i++) hh[imin(1999, (int)(bg[3 * i + c] * 2000.f))]++;
+            surf[c] = clampf(hist_quantile(hh, 2000, (long)N, 0.5f, 1.0f), 1e-3f, 1.f); free(hh);
+        }
+    }
     CPField *f = (CPField *)calloc(1, sizeof(CPField)); f->wr = wr; f->hr = hr; f->gain = bg;
     for (size_t i = 0; i < N * 3; i++) bg[i] = (keep ? surf[i % 3] : 1.0f) / (bg[i] > 1e-4f ? bg[i] : 1e-4f);   /* kept surface: its own colour */
 
