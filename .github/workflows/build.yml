@@ -43,8 +43,10 @@ jobs:
             NAME=$1; shift
             pkill -x CleanPage 2>/dev/null || true
             sleep 1
-            open -n "$APP" --args "$@"
+            "$APP/Contents/MacOS/CleanPage" "$@" > "/tmp/app-$NAME.log" 2>&1 &
             sleep 16
+            # if the app quit or crashed, show what it printed
+            pgrep -x CleanPage >/dev/null || { echo "THE APP QUIT during $NAME:"; tail -n 60 "/tmp/app-$NAME.log"; }
             screencapture -x /tmp/shot.png || { echo "no screenshot for $NAME"; return; }
             sips -s format jpeg -s formatOptions 70 -Z 1600 /tmp/shot.png --out /tmp/shot.jpg >/dev/null
             echo "SCREENSHOT-BEGIN mac-$NAME"; base64 -i /tmp/shot.jpg; echo "SCREENSHOT-END"
@@ -53,7 +55,8 @@ jobs:
           for S in book spread arrange settings shared sharedbook feedback; do shot "$S" -CPMacDemo "$S"; done
           pkill -x CleanPage 2>/dev/null || true
           # if the app crashed during a screenshot, show the start of its crash report
-          for f in "$HOME"/Library/Logs/DiagnosticReports/*CleanPage* "$HOME"/Library/Logs/DiagnosticReports/*Clean\ Page*; do
+          sleep 5
+          for f in "$HOME"/Library/Logs/DiagnosticReports/*Clean* /Library/Logs/DiagnosticReports/*Clean*; do
             [ -f "$f" ] && { echo "CRASH REPORT: $f"; head -c 12000 "$f"; echo; }
           done
           true
