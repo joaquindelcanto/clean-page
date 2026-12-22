@@ -309,7 +309,6 @@ const ADMIN_HTML = `<!DOCTYPE html>
   .pics img { width: 100%; border-radius: 6px; display: block; cursor: zoom-in; }
   .checker { background: repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 0 0 / 16px 16px; border-radius: 6px; }
   body { max-width: 1100px; }
-  .done { opacity: .55; }
   .notes { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
   .note { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
   .note .who { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; padding-top: 1px; }
@@ -364,7 +363,7 @@ async function load() {
   const list = $("list"); list.textContent = "";
   $("count").textContent = data.reports.length + (data.reports.length === 1 ? " report" : " reports");
   for (const rep of data.reports) {
-    const card = el("div", "card" + (rep.status === "done" ? " done" : ""));
+    const card = el("div", "card");      // (Done reports used to be dimmed; the owner asked for them at full strength, Dec 22)
     const head = el("div");
     head.append(el("span", "kind", rep.kind));
     head.append(el("span", "meta", new Date(rep.created).toLocaleString() + " · " + [rep.platform, rep.version, rep.os, rep.device].filter(Boolean).join(" · ")));
