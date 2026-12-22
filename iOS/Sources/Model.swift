@@ -341,7 +341,6 @@ final class AppModel: ObservableObject {
 
     /// Adds a photo (from the camera or the library) as a new project and opens it. Returns false if it can't be stored.
     @discardableResult
-    @discardableResult
     func addPhoto(data: Data, fileExtension: String) -> UUID? {
         let id = UUID()
         guard let file = ProjectStore.shared.storeOriginal(data, fileExtension: fileExtension, for: id) else {
