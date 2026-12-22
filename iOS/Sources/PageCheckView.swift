@@ -26,34 +26,37 @@ struct PageCheckView: View {
                                 .position(x: rect.midX, y: rect.midY)
                             outline(rect)
                         } else {
-                            ProgressView("Finding the page…")
+                            ProgressView()
+                                .controlSize(.large)
                                 .tint(.white)
-                                .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                 }
-                VStack(spacing: 12) {
-                    Text("Does the outline follow the edges of the paper?")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
+                VStack(spacing: 10) {
                     HStack(spacing: 10) {
+                        Button {
+                            model.discardNewPage(check.id)
+                            done(false)
+                        } label: {
+                            Label(check.fromCamera ? "Retake" : "Choose Another",
+                                  systemImage: check.fromCamera ? "arrow.counterclockwise" : "photo.on.rectangle.angled")
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                        }
                         Button { showCorners = true } label: {
                             Label("Adjust Edges", systemImage: "perspective").frame(maxWidth: .infinity, minHeight: 36)
                         }
-                        Button { showFeedback = true } label: {
-                            Label("Report a Problem", systemImage: "exclamationmark.bubble").frame(maxWidth: .infinity, minHeight: 36)
-                        }
+                        .disabled(!ready)
                     }
-                    .buttonStyle(.bordered)
+                    .modifier(GlassButton(prominent: false))
                     .tint(.white)
-                    .disabled(!ready)
                     Button { done(true) } label: {
-                        Text("Use Photo").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        Label("Capture Page", systemImage: "checkmark")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 40)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
+                    .modifier(GlassButton(prominent: true))
+                    .tint(.green)
                     .disabled(!ready)
                 }
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -61,14 +64,16 @@ struct PageCheckView: View {
                 .padding(.bottom, 12)
             }
             .background(Color(white: 0.07).ignoresSafeArea())
-            .navigationTitle("Check the Page Edges")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(check.fromCamera ? "Retake" : "Choose Another") {
-                        model.discardNewPage(check.id)
-                        done(false)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { showFeedback = true } label: { Label("Report a Problem", systemImage: "exclamationmark.bubble") }
+                            .disabled(!ready)
+                    } label: {
+                        Image(systemName: "ellipsis")
                     }
+                    .accessibilityLabel("More")
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -79,25 +84,70 @@ struct PageCheckView: View {
         .interactiveDismissDisabled()
     }
 
-    /// The page as found: shaded outside, outlined, with a dot at each corner.
+    /// The page as found: shaded outside, and an outline whose shades of blue keep flowing around it clockwise
+    /// (still, when Reduce Motion is on).
     private func outline(_ rect: CGRect) -> some View {
-        Canvas { ctx, _ in
-            let q = model.sessionQuad
-            guard q.count == 4, model.photoSize.width > 0 else { return }
-            let s = rect.width / model.photoSize.width
-            let pts = q.map { CGPoint(x: rect.minX + $0.x * s, y: rect.minY + $0.y * s) }
-            var page = Path()
-            page.addLines(pts)
-            page.closeSubpath()
-            var shade = Path(rect)
-            shade.addPath(page)
-            ctx.fill(shade, with: .color(.black.opacity(0.5)), style: FillStyle(eoFill: true))
-            ctx.stroke(page, with: .color(Theme.accent), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
-            for p in pts {
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(.white))
+        TimelineView(.animation(paused: reduceMotion)) { timeline in
+            Canvas { ctx, _ in
+                let q = model.sessionQuad
+                guard q.count == 4, model.photoSize.width > 0 else { return }
+                let s = rect.width / model.photoSize.width
+                let pts = q.map { CGPoint(x: rect.minX + $0.x * s, y: rect.minY + $0.y * s) }   // clockwise from top left
+                var page = Path()
+                page.addLines(pts)
+                page.closeSubpath()
+                var shade = Path(rect)
+                shade.addPath(page)
+                ctx.fill(shade, with: .color(.black.opacity(0.5)), style: FillStyle(eoFill: true))
+
+                let lengths = (0..<4).map { i in hypot(pts[(i + 1) % 4].x - pts[i].x, pts[(i + 1) % 4].y - pts[i].y) }
+                let total = max(lengths.reduce(0, +), 1)
+                let phase = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate / Self.lap
+                let pieces = 160
+                var walked: CGFloat = 0
+                for i in 0..<4 {
+                    let a = pts[i], b = pts[(i + 1) % 4]
+                    let n = max(2, Int((CGFloat(pieces) * lengths[i] / total).rounded()))
+                    for k in 0..<n {
+                        let t0 = CGFloat(k) / CGFloat(n), t1 = CGFloat(k + 1) / CGFloat(n)
+                        var seg = Path()
+                        seg.move(to: CGPoint(x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0))
+                        seg.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t1, y: a.y + (b.y - a.y) * t1))
+                        let along = Double((walked + lengths[i] * (t0 + t1) / 2) / total)
+                        ctx.stroke(seg, with: .color(Self.shade(along - phase)), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    }
+                    walked += lengths[i]
+                }
             }
         }
         .allowsHitTesting(false)
         .accessibilityLabel("The page's edges as found")
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Seconds for the light to go once around the page.
+    private static let lap = 2.6
+
+    /// The outline's colour at a point `x` of the way around (any number; one lap = 1), with the light's head at 0:
+    /// a pale, bright blue at the head, fading to deep blue over a third of a lap behind it, all in the app's blue hue.
+    private static func shade(_ x: Double) -> Color {
+        var behind = (-x).truncatingRemainder(dividingBy: 1)     // how far behind the head, 0..<1
+        if behind < 0 { behind += 1 }
+        let glow = behind > 0.97 ? (behind - 0.97) / 0.03        // a soft front edge just ahead of the head
+            : pow(max(0, 1 - behind / 0.34), 2)                  // the trail
+        return Color(hue: 0.594, saturation: 1 - 0.7 * glow, brightness: 0.62 + 0.38 * glow)
+    }
+}
+
+/// Apple's glass buttons (iOS 26 and later); the bordered styles before that.
+private struct GlassButton: ViewModifier {
+    let prominent: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
+        } else {
+            if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
+        }
     }
 }

@@ -283,6 +283,7 @@ final class AppModel: ObservableObject {
                 ArtistProfile.asked = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showShare = true }
             case "corners": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showCorners = true }
+            case "check": DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.pageCheck = PageCheck(id: id, fromCamera: true) }
             case "edit": self.editing = true
             case "print": self.requestedTool = .print
             case "framing": self.requestedTool = .framing

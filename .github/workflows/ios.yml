@@ -119,6 +119,7 @@ jobs:
             run "$UDID" "$TAG-print" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen print
             run "$UDID" "$TAG-framing" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen framing
             run "$UDID" "$TAG-corners" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen corners
+            run "$UDID" "$TAG-check" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen check
             run "$UDID" "$TAG-share" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen share
             run "$UDID" "$TAG-signed" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen signed
             run "$UDID" "$TAG-feedback" -CPOpen 11111111-1111-1111-1111-111111111111 -CPScreen feedback
