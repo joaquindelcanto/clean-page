@@ -435,6 +435,7 @@ public sealed class FeedbackDialog
 
         var contact = Adw.EntryRow.New();
         contact.SetTitle("Email (optional)");
+        contact.SetText(model.Prefs.FeedbackContact);
         var contactGroup = Adw.PreferencesGroup.New();
         contactGroup.SetDescription("Only if you'd like a reply.");
         contactGroup.Add(contact);
@@ -457,6 +458,45 @@ public sealed class FeedbackDialog
             picture.SetSubtitle("The photo, cleaned and transparent pictures as you see them, with the corners and adjustments");
             picture.SetActive(true);
             sentWith.Add(picture);
+        }
+        // the page's three pictures, made now so the form can show them small, and sent as they are
+        Dictionary<string, string>? pictures = null;
+        var thumbs = Box.New(Orientation.Horizontal, 10);
+        thumbs.Homogeneous = true;
+        Margins(thumbs, 10);
+        var thumbPictures = new Dictionary<string, Picture>();
+        foreach (var (k, title) in Feedback.PictureKinds)
+        {
+            var pic = Picture.New();
+            pic.ContentFit = ContentFit.Contain;
+            pic.SetSizeRequest(-1, 90);
+            pic.Overflow = Overflow.Hidden;
+            pic.AddCssClass("thumb");
+            if (k == "transparent") pic.AddCssClass("checkerboard");
+            thumbPictures[k] = pic;
+            var caption = Label.New(title);
+            caption.AddCssClass("caption"); caption.AddCssClass("dim-label");
+            thumbs.Append(VBox(4, pic, caption));
+        }
+        var thumbRow = Adw.PreferencesRow.New();
+        thumbRow.Activatable = false;
+        thumbRow.SetChild(thumbs);
+        if (page != null)
+        {
+            sentWith.Add(thumbRow);
+            picture.OnNotify += (_, e) => { if (e.Pspec.GetName() == "active") thumbRow.Visible = picture.GetActive(); };
+            Task.Run(() =>
+            {
+                var made = Feedback.PagePictures(model.Codec, page);
+                GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
+                {
+                    pictures = made;
+                    foreach (var (k, data) in made)
+                        if (thumbPictures.TryGetValue(k, out var pic))
+                            try { pic.SetPaintable(Gdk.Texture.NewFromBytes(GLib.Bytes.New(Convert.FromBase64String(data)))); } catch { }
+                    return false;
+                });
+            });
         }
         var log = Adw.SwitchRow.New();
         if (problems.Count > 0)
@@ -503,9 +543,12 @@ public sealed class FeedbackDialog
                 Log = problems.Count > 0 && log.GetActive() ? string.Join("\n", problems) : "",
             };
             string? photo = page != null && picture.GetActive() ? page.Path : null;
+            model.Prefs.FeedbackContact = contact.GetText().Trim();
+            model.SavePrefs();
+            var ready = pictures;
             Task.Run(async () =>
             {
-                if (photo != null && page != null && Feedback.PagePictures(model.Codec, page) is { Count: > 0 } pictures) r.Pictures = pictures;
+                if (photo != null && page != null && (ready ?? Feedback.PagePictures(model.Codec, page)) is { Count: > 0 } made) r.Pictures = made;
                 if (photo != null && page != null) r.Details += "\n\n" + Feedback.PageSettings(page);
                 bool saved = Feedback.Save(r);
                 int left = saved ? await Feedback.SendWaitingAsync() : -1;
@@ -523,7 +566,17 @@ public sealed class FeedbackDialog
             });
         };
 
-        var body = VBox(18, kindGroup, messageGroup, contactGroup, sentWith);
+        var privacyGroup = Adw.PreferencesGroup.New();
+        privacyGroup.SetTitle("Your privacy");
+        privacyGroup.SetDescription(Feedback.PrivacySummary);
+        var policy = Adw.ActionRow.New();
+        policy.SetTitle("Privacy Policy");
+        policy.Activatable = true;
+        policy.AddSuffix(Image.NewFromIconName("adw-external-link-symbolic"));
+        policy.OnActivated += (_, _) => _ = UriLauncher.New(Feedback.PrivacyUrl).LaunchAsync(parent);
+        privacyGroup.Add(policy);
+
+        var body = VBox(18, kindGroup, messageGroup, contactGroup, sentWith, privacyGroup);
         Margins(body, 18);
         var page2 = ScrolledWindow.New();
         page2.SetChild(body);

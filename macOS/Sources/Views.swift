@@ -735,6 +735,8 @@ struct FeedbackSheet: View {
     @State private var showLog = false
     @State private var sending = false
     @State private var result: String?
+    @State private var pictures: [String: String]?        // the page's pictures, made when the form opens
+    @State private var previews: [String: CGImage] = [:]
 
     private let about = Feedback.about
     private let problems = ProblemLog.entries
@@ -743,6 +745,7 @@ struct FeedbackSheet: View {
         self.pageID = pageID
         _kind = State(initialValue: pageID == nil ? .idea : .bug)
         _includePicture = State(initialValue: pageID != nil)
+        _contact = State(initialValue: Feedback.lastContact)
     }
 
     private var page: PhotoItem? { pageID.flatMap { id in model.items.first { $0.id == id } } }
@@ -785,6 +788,7 @@ struct FeedbackSheet: View {
                     }
                     if let page {
                         Toggle("“" + page.name + "”: the photo, cleaned and transparent pictures as you see them, with the corners and adjustments", isOn: $includePicture)
+                        if includePicture { pictureRow }
                     }
                     if !problems.isEmpty {
                         HStack {
@@ -811,6 +815,11 @@ struct FeedbackSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(4)
             }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Feedback.privacySummary).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link("Privacy Policy", destination: Feedback.privacyURL).font(.caption)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -822,6 +831,43 @@ struct FeedbackSheet: View {
         .frame(width: 520)
         .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil; dismiss() } })) {
             Button("OK") {}
+        }
+        .onAppear { preparePictures() }
+    }
+
+    /// The three pictures of the page, as they will be sent, small.
+    private var pictureRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(Feedback.pictureKinds, id: \.kind) { k in
+                VStack(spacing: 3) {
+                    ZStack {
+                        if k.kind == "transparent" { Checkerboard() }
+                        if let image = previews[k.kind] {
+                            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                        } else if pictures == nil {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 90)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    Text(k.title).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func preparePictures() {
+        guard let page, pictures == nil else { return }
+        let record = page.record, photo = page.url
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = Feedback.pagePictures(record, photo: photo)
+            var small: [String: CGImage] = [:]
+            for (kind, data) in made { small[kind] = Feedback.preview(data) }
+            DispatchQueue.main.async {
+                pictures = made
+                previews = small
+            }
         }
     }
 
@@ -836,6 +882,7 @@ struct FeedbackSheet: View {
 
     private func send() {
         sending = true
+        Feedback.lastContact = contact.trimmingCharacters(in: .whitespaces)
         var r = FeedbackReport(kind: kind, message: message.trimmingCharacters(in: .whitespacesAndNewlines))
         r.contact = contact.trimmingCharacters(in: .whitespaces)
         r.platform = about.platform
@@ -846,10 +893,11 @@ struct FeedbackSheet: View {
         if includeLog { r.log = problems.joined(separator: "\n") }
         let photo: URL? = includePicture ? page?.url : nil
         let pageRecord: ProjectRecord? = includePicture ? page?.record : nil
+        let ready: [String: String]? = pictures
         DispatchQueue.global(qos: .userInitiated).async {
             if let photo, let record = pageRecord {
-                let pictures = Feedback.pagePictures(record, photo: photo)
-                if !pictures.isEmpty { r.pictures = pictures }
+                let made = ready ?? Feedback.pagePictures(record, photo: photo)
+                if !made.isEmpty { r.pictures = made }
             }
             if let photo, let record = pageRecord { r.details += "\n\n" + Feedback.pageSettings(record, photo: photo) }
             let saved = Feedback.save(r)

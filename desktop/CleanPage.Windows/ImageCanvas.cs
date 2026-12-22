@@ -16,7 +16,7 @@ public sealed class ImageCanvas : FrameworkElement
     int dragCorner = -1;
     Point? panFrom;
     const double DotRadius = 10;
-    static readonly Brush CheckerBrush = MakeChecker();
+    public static readonly Brush CheckerBrush = MakeChecker();
 
     public ImageCanvas(AppModel model)
     {

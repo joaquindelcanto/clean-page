@@ -115,6 +115,29 @@ enum Feedback {
         return About(platform: platform, version: version, os: os, device: device)
     }
 
+    /// The privacy policy, and its main points for the form (Dec 21).
+    static let privacyURL = URL(string: "https://github.com/joaquindelcanto/clean-page/blob/main/PRIVACY.md")!
+    static let privacySummary = "Sent only when you press Send, to Clean Page's own server. Read only by Clean Page's maker, with help from an AI assistant, to fix problems and improve the app. Never sold or shared, and deleted when no longer needed."
+
+    /// The email address typed last time, filled in again (Dec 21). Empty if they sent the last one without.
+    static var lastContact: String {
+        get { UserDefaults.standard.string(forKey: "feedbackContact") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "feedbackContact") }
+    }
+
+    /// The kinds of page picture in the order the form and the reports page show them.
+    static let pictureKinds: [(kind: String, title: String)] = [("original", "Original"), ("cleaned", "Cleaned"), ("transparent", "Transparent")]
+
+    /// A small copy of a picture about to be sent, for the form.
+    static func preview(_ base64: String, side: Int = 360) -> CGImage? {
+        guard let data = Data(base64Encoded: base64),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: side]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
     // MARK: outbox
 
     static var outbox: URL {

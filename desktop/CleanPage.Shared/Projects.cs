@@ -256,6 +256,7 @@ public sealed class Preferences
     public string ArtistName = "", ArtistLink = "", ArtistEmail = "";   // the artist profile, written into shared pictures
     public bool ArtistAsked;                // asked once, at the first share, to set it up
     public DateTime? ArtistConfirmed;       // last saved or confirmed; asked again once a year (Dec 20)
+    public string FeedbackContact = "";     // the email typed in Send Feedback last time, filled in again (Dec 21)
 
     static string FilePath => Path.Combine(ProjectStore.DataRoot, "preferences.json");
 
@@ -278,6 +279,7 @@ public sealed class Preferences
                 p.ArtistLink = o["artistLink"]?.GetValue<string>() ?? "";
                 p.ArtistEmail = o["artistEmail"]?.GetValue<string>() ?? "";
                 p.ArtistAsked = o["artistAsked"]?.GetValue<bool>() ?? false;
+                p.FeedbackContact = o["feedbackContact"]?.GetValue<string>() ?? "";
                 if (o["artistConfirmed"]?.GetValue<string>() is { } when &&
                     DateTime.TryParse(when, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d)) p.ArtistConfirmed = d;
             }
@@ -299,6 +301,7 @@ public sealed class Preferences
         if (ArtistLink.Length > 0) o["artistLink"] = ArtistLink;
         if (ArtistEmail.Length > 0) o["artistEmail"] = ArtistEmail;
         if (ArtistAsked) o["artistAsked"] = true;
+        if (FeedbackContact.Length > 0) o["feedbackContact"] = FeedbackContact;
         if (ArtistConfirmed is { } c) o["artistConfirmed"] = c.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
         try
         {

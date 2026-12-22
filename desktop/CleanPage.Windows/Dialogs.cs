@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -345,7 +346,7 @@ public sealed class FeedbackDialog : Window
             AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 240,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(8, 5, 8, 6),
         };
-        var contact = new TextBox { Padding = new Thickness(8, 5, 8, 6) };
+        var contact = new TextBox { Padding = new Thickness(8, 5, 8, 6), Text = model.Prefs.FeedbackContact };
         var contactNote = Text("Only if you'd like a reply.", 12, true);
         var picture = new CheckBox { Content = page != null ? "“" + page.Name + "”: the photo, cleaned and transparent pictures as you see them, with the corners and adjustments" : "", IsChecked = page != null };
         picture.Visibility = page != null ? Visibility.Visible : Visibility.Collapsed;
@@ -362,6 +363,40 @@ public sealed class FeedbackDialog : Window
         DockPanel.SetDock(showLog, Dock.Right);
         logRow.Children.Add(showLog);
         logRow.Children.Add(log);
+        // the page's three pictures, made now so the form can show them small, and sent as they are
+        Dictionary<string, string>? pictures = null;
+        var thumbs = new UniformGrid { Columns = 3, Visibility = page != null ? Visibility.Visible : Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 4) };
+        var thumbImages = new Dictionary<string, Image>();
+        foreach (var (kind, title) in Feedback.PictureKinds)
+        {
+            var img = new Image { Height = 90, Stretch = Stretch.Uniform };
+            thumbImages[kind] = img;
+            var holder = new Border { Height = 90, Margin = new Thickness(3, 0, 3, 0), Child = img,
+                Background = kind == "transparent" ? ImageCanvas.CheckerBrush : Brushes.Transparent };
+            thumbs.Children.Add(VStack(3, holder, Text(title, 11, true)));
+        }
+        picture.Click += (_, _) => thumbs.Visibility = picture.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (page != null)
+            Task.Run(() => Feedback.PagePictures(model.Codec, page)).ContinueWith(t =>
+            {
+                pictures = t.Result;
+                foreach (var (kind, data) in pictures)
+                {
+                    if (!thumbImages.TryGetValue(kind, out var img)) continue;
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.StreamSource = new MemoryStream(Convert.FromBase64String(data));
+                    bmp.DecodePixelHeight = 180;
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.EndInit();
+                    img.Source = bmp;
+                }
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        var privacy = Text(Feedback.PrivacySummary + " ", 12, true);
+        privacy.TextWrapping = TextWrapping.Wrap;
+        var policy = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Privacy Policy"));
+        policy.Click += (_, _) => Ui.Open(Feedback.PrivacyUrl);
+        privacy.Inlines.Add(policy);
         var aboutText = Text("App: Clean Page " + about.Version + "\nDevice: " + about.Platform + " (" + about.Device + ")\nSystem: " + about.Os, 13);
         var note = Text("Nothing else is sent: no other pages or photos, and no page names, descriptions or notes." + (problems.Count == 0 ? "" : " “Recent problems” lists errors Clean Page ran into on this computer, such as a photo it couldn't open. It never includes file or page names."), 12, true);
         note.TextWrapping = TextWrapping.Wrap;
@@ -390,9 +425,12 @@ public sealed class FeedbackDialog : Window
                 Log = log.IsChecked == true ? string.Join("\n", problems) : "",
             };
             string? photo = picture.IsChecked == true ? page?.Path : null;
+            model.Prefs.FeedbackContact = contact.Text.Trim();
+            model.SavePrefs();
+            var ready = pictures;
             bool saved = await Task.Run(() =>
             {
-                if (photo != null && page != null && Feedback.PagePictures(model.Codec, page) is { Count: > 0 } pictures) r.Pictures = pictures;
+                if (photo != null && page != null && (ready ?? Feedback.PagePictures(model.Codec, page)) is { Count: > 0 } made) r.Pictures = made;
                 if (photo != null && page != null) r.Details += "\n\n" + Feedback.PageSettings(page);
                 return Feedback.Save(r);
             });
@@ -411,7 +449,7 @@ public sealed class FeedbackDialog : Window
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         var content = VStack(10, Text("Send Feedback", 20, false, FontWeights.SemiBold), kinds,
             Text("Your message", 12, true), message, Text("Email (optional)", 12, true), contact, contactNote,
-            Card(VStack(6, Text("Sent with your message", 12, true), aboutText, picture, logRow, logText, note)), buttons);
+            Card(VStack(6, Text("Sent with your message", 12, true), aboutText, picture, thumbs, logRow, logText, note)), privacy, buttons);
         content.Margin = new Thickness(24);
         Content = content;
         Loaded += (_, _) => message.Focus();

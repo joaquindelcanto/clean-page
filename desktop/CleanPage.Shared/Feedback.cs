@@ -43,6 +43,13 @@ public static class Feedback
 
     public static string Outbox => Path.Combine(ProjectStore.DataRoot, "Outbox");
 
+    /// The privacy policy, and its main points for the form (Dec 21).
+    public const string PrivacyUrl = "https://github.com/joaquindelcanto/clean-page/blob/main/PRIVACY.md";
+    public const string PrivacySummary = "Sent only when you press Send, to Clean Page's own server. Read only by Clean Page's maker, with help from an AI assistant, to fix problems and improve the app. Never sold or shared, and deleted when no longer needed.";
+
+    /// The kinds of page picture in the order the form and the reports page show them.
+    public static readonly (string Kind, string Title)[] PictureKinds = { ("original", "Original"), ("cleaned", "Cleaned"), ("transparent", "Transparent") };
+
     /// Shown on the form, so the person knows what goes with their message.
     public static (string Platform, string Version, string Os, string Device) About(string version)
     {

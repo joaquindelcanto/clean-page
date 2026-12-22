@@ -33,6 +33,11 @@ public static class App
             .step-number { background-color: @accent_bg_color; color: @accent_fg_color; border-radius: 999px;
                            font-weight: bold; min-width: 24px; min-height: 24px; }
             .accent { color: @accent_color; }
+            .checkerboard { background-color: white;
+                            background-image: linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%),
+                                              linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%);
+                            background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+            .thumb { border-radius: 6px; }
         ");
         StyleContext.AddProviderForDisplay(Gdk.Display.GetDefault()!, css, 600);
     }

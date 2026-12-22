@@ -23,7 +23,7 @@ When you send a book, Clean Page makes a book file that you then share yourself 
 
 Send Feedback is the one thing that sends anything from Clean Page to its maker, and only when you write a message and press Send. The form lists everything that goes with your message before you send it:
 
-- your message, and an email address only if you type one for a reply;
+- your message, and an email address only if you type one for a reply (Clean Page remembers it on your device to fill in next time);
 - the app's version, the kind of device (for example "iPhone" and its model number) and the system version;
 - how many pages and books you have, and your language setting;
 - if you leave it on, a list of recent problems in Clean Page (what went wrong and when, without file or page names);

@@ -15,6 +15,8 @@ struct FeedbackView: View {
     @State private var showLog = false
     @State private var sending = false
     @State private var result: String?
+    @State private var pictures: [String: String]?        // the page's pictures, made when the form opens
+    @State private var previews: [String: CGImage] = [:]
     @FocusState private var typing: Bool
 
     private let about = Feedback.about
@@ -24,6 +26,7 @@ struct FeedbackView: View {
         self.pageID = pageID
         _kind = State(initialValue: pageID == nil ? .idea : .bug)
         _includePicture = State(initialValue: pageID != nil)
+        _contact = State(initialValue: Feedback.lastContact)
     }
 
     private var page: PhotoItem? { pageID.flatMap { id in model.items.first { $0.id == id } } }
@@ -75,6 +78,7 @@ struct FeedbackView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        if includePicture { pictureRow }
                     }
                     if !problems.isEmpty {
                         Toggle("Recent problems (" + String(problems.count) + ")", isOn: $includeLog)
@@ -91,6 +95,13 @@ struct FeedbackView: View {
                 } footer: {
                     Text("Nothing else is sent: no other pages or photos, and no page names, descriptions or notes." + (problems.isEmpty ? "" : " “Recent problems” lists errors Clean Page ran into on this device, such as a photo it couldn't open. It never includes file or page names."))
                 }
+                Section {
+                    Link(destination: Feedback.privacyURL) { Label("Privacy Policy", systemImage: "hand.raised") }
+                } header: {
+                    Text("Your privacy")
+                } footer: {
+                    Text(Feedback.privacySummary)
+                }
             }
             .navigationTitle("Send Feedback")
             .navigationBarTitleDisplayMode(.inline)
@@ -103,7 +114,10 @@ struct FeedbackView: View {
             .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil; dismiss() } })) {
                 Button("OK") {}
             }
-            .onAppear { if pageID == nil { typing = true } }
+            .onAppear {
+                if pageID == nil { typing = true }
+                preparePictures()
+            }
         }
     }
 
@@ -116,9 +130,49 @@ struct FeedbackView: View {
         }
     }
 
+    /// The three pictures of the page, as they will be sent, with small copies to show on the form.
+    private var pictureRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(Feedback.pictureKinds, id: \.kind) { k in
+                VStack(spacing: 4) {
+                    ZStack {
+                        if k.kind == "transparent" { Checkerboard() }
+                        if let image = previews[k.kind] {
+                            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                        } else if pictures == nil {
+                            ProgressView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 96)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    Text(k.title).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Original, cleaned and transparent pictures of the page")
+    }
+
+    private func preparePictures() {
+        guard let page, pictures == nil else { return }
+        let record = page.record, photo = page.url
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = Feedback.pagePictures(record, photo: photo)
+            var small: [String: CGImage] = [:]
+            for (kind, data) in made { small[kind] = Feedback.preview(data) }
+            DispatchQueue.main.async {
+                pictures = made
+                previews = small
+            }
+        }
+    }
+
     private func send() {
         typing = false
         sending = true
+        Feedback.lastContact = contact.trimmingCharacters(in: .whitespaces)
         var r = FeedbackReport(kind: kind, message: message.trimmingCharacters(in: .whitespacesAndNewlines))
         r.contact = contact.trimmingCharacters(in: .whitespaces)
         r.platform = about.platform
@@ -130,10 +184,11 @@ struct FeedbackView: View {
         if includeLog { r.log = problems.joined(separator: "\n") }
         let photo: URL? = includePicture ? page?.url : nil
         let pageRecord: ProjectRecord? = includePicture ? page?.record : nil
+        let ready: [String: String]? = pictures
         DispatchQueue.global(qos: .userInitiated).async {
             if let photo, let record = pageRecord {
-                let pictures = Feedback.pagePictures(record, photo: photo)
-                if !pictures.isEmpty { r.pictures = pictures }
+                let made = ready ?? Feedback.pagePictures(record, photo: photo)
+                if !made.isEmpty { r.pictures = made }
             }
             if let photo, let record = pageRecord { r.details += "\n\n" + Feedback.pageSettings(record, photo: photo) }
             let saved = Feedback.save(r)
@@ -152,4 +207,5 @@ struct FeedbackView: View {
         }
     }
 }
+
 
