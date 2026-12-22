@@ -52,6 +52,11 @@ jobs:
           # sample pages and books are made by the app itself (-CPMacDemo), from its welcome picture
           for S in book spread arrange settings shared sharedbook feedback; do shot "$S" -CPMacDemo "$S"; done
           pkill -x CleanPage 2>/dev/null || true
+          # if the app crashed during a screenshot, show the start of its crash report
+          for f in "$HOME"/Library/Logs/DiagnosticReports/*CleanPage* "$HOME"/Library/Logs/DiagnosticReports/*Clean\ Page*; do
+            [ -f "$f" ] && { echo "CRASH REPORT: $f"; head -c 12000 "$f"; echo; }
+          done
+          true
 
       - name: Keep the build log
         if: always()

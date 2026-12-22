@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 21, 2026 (reports carry three pictures; a read-only key for Claude; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
+Last updated: December 22, 2026 (Mac screenshots print crash reports; reports carry three pictures; a read-only key for Claude; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
 
 ---
 
@@ -43,7 +43,7 @@ The Windows and Ubuntu versions are built only by GitHub (section 3); you don't 
 
 Seven workflows in `.github/workflows/`:
 
-- **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. It uses no secrets.
+- **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. Started by hand with "screenshots" ticked, it also prints pictures of the app's screens into the log, and the start of a crash report if the app crashed meanwhile. It uses no secrets.
 - **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log. It uses no secrets.
 - **`release.yml`** builds, signs, notarizes and publishes a version for all three systems (section 4).
 - **`mac-dev.yml`** builds "Clean Page Dev", the development version of the Mac app, after every change to the Mac app or the shared engine on `main` (or by hand: Actions > Mac dev build > Run workflow). It is signed and notarized like a release, with the same secrets, and published to the rolling `dev` pre-release (section 4b). It never runs for pull requests.
