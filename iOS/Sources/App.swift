@@ -45,13 +45,14 @@ struct RootView: View {
         .fullScreenCover(item: $model.pageCheck) { check in
             PageCheckView(check: check) { accepted in
                 model.pageCheck = nil
-                if accepted {
-                    model.pageCheckAccepted(check.id)
-                } else {
+                if !accepted {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.showLibrary = true }   // choose another
                 }
             }
             .environmentObject(model)
+        }
+        .overlay {
+            if let h = model.handoff { HandoffView(handoff: h).id(h.id) }
         }
         .fullScreenCover(item: $model.namingItem) { item in
             NamePageView(item: item).environmentObject(model)

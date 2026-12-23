@@ -10,37 +10,48 @@ struct PageCheckView: View {
 
     @State private var showCorners = false
     @State private var showFeedback = false
-    @State private var closing = false          // Capture Page: the page zooms to fill the screen, the rest goes dark
-    @State private var showResult = false       // ... then the cleaned page fades in over it (Dec 22)
+    // Capture Page (Dec 22): the photo's page is straightened into the cleaned page's place, the cleaned page fades
+    // in, and the name field appears on the same screen; Continue fades into the page itself.
+    @State private var morph = false            // the photo's page bends into the cleaned page's rectangle
+    @State private var showResult = false       // the cleaned page fades in over it
+    @State private var naming = false           // the name field instead of the buttons
+    @State private var name = ""
+    @FocusState private var nameFocused: Bool
+    @State private var resultFrame: CGRect = .zero   // where the cleaned page is, on screen (for the fade into the page)
 
     private var ready: Bool { model.selection == check.id && model.hasSession && model.originalImage != nil }
+    private var busy: Bool { morph || showResult || naming }
+    private var cleaned: CGImage? { model.previewMode == .cleaned ? model.preview : nil }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 GeometryReader { geo in
                     let rect = fitRect(model.photoSize, in: geo.size, inset: 16)
-                    let zoom = pageZoom(rect: rect, in: geo.size)
+                    let target = targetRect(in: geo.size)
                     ZStack {
                         if ready, let image = model.originalImage {
-                            ZStack {
-                                Image(decorative: image, scale: 1)
-                                    .resizable()
-                                    .frame(width: rect.width, height: rect.height)
-                                    .position(x: rect.midX, y: rect.midY)
-                                outline(rect).opacity(closing ? 0 : 1)
-                                outside(rect).opacity(closing ? 1 : 0)
+                            if !showResult || !naming {
+                                ZStack {
+                                    Image(decorative: image, scale: 1)
+                                        .resizable()
+                                        .frame(width: rect.width, height: rect.height)
+                                        .position(x: rect.midX, y: rect.midY)
+                                    outline(rect).opacity(busy ? 0 : 1)
+                                    outside(rect).opacity(morph ? 1 : 0)
+                                }
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .modifier(QuadWarp(t: morph ? 1 : 0, from: quadOnScreen(rect), to: corners(of: target)))
                             }
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .scaleEffect(closing ? zoom.scale : 1, anchor: zoom.anchor)
-                            .offset(closing ? zoom.offset : .zero)
-                            if let cleaned = model.preview, model.previewMode == .cleaned {
-                                let r2 = fitRect(CGSize(width: cleaned.width, height: cleaned.height), in: geo.size, inset: 16)
+                            if let cleaned {
+                                let r2 = naming ? fitRect(CGSize(width: cleaned.width, height: cleaned.height), in: geo.size, inset: 16) : target
                                 Image(decorative: cleaned, scale: 1)
                                     .resizable()
                                     .frame(width: r2.width, height: r2.height)
                                     .position(x: r2.midX, y: r2.midY)
                                     .opacity(showResult ? 1 : 0)
+                                    .onAppear { resultFrame = r2.offsetBy(dx: geo.frame(in: .global).minX, dy: geo.frame(in: .global).minY) }
+                                    .onChange(of: r2) { _, r in resultFrame = r.offsetBy(dx: geo.frame(in: .global).minX, dy: geo.frame(in: .global).minY) }
                             }
                         } else {
                             ProgressView()
@@ -50,43 +61,15 @@ struct PageCheckView: View {
                         }
                     }
                 }
-                VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button {
-                            model.discardNewPage(check.id)
-                            done(false)
-                        } label: {
-                            Label(check.fromCamera ? "Retake" : "Other Photo",
-                                  systemImage: check.fromCamera ? "arrow.counterclockwise" : "photo.on.rectangle.angled")
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                        }
-                        Button { showCorners = true } label: {
-                            // one short word, so both buttons stay on one line and the same size (Dec 22)
-                            Label("Adjust", systemImage: "perspective")
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                        }
-                        .disabled(!ready)
-                    }
-                    .modifier(GlassButton(prominent: false))
-                    .tint(.white)
-                    Button { capturePage() } label: {
-                        Label("Capture Page", systemImage: "checkmark")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .modifier(GlassButton(prominent: true))
-                    .tint(.green)
-                    .disabled(!ready)
+                ZStack {
+                    buttons
+                        .opacity(busy ? 0 : 1)
+                        .allowsHitTesting(!busy)
+                    if naming { nameField.transition(.opacity) }
                 }
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
-                .opacity(closing ? 0 : 1)
-                .allowsHitTesting(!closing)
             }
             .background(Color(white: 0.07).ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
@@ -101,7 +84,8 @@ struct PageCheckView: View {
                         Image(systemName: "ellipsis")
                     }
                     .accessibilityLabel("More")
-                    .opacity(closing ? 0 : 1)
+                    .opacity(busy ? 0 : 1)
+                    .disabled(busy)
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -110,41 +94,123 @@ struct PageCheckView: View {
         .fullScreenCover(isPresented: $showCorners) { CornersView().environmentObject(model) }
         .sheet(isPresented: $showFeedback) { FeedbackView(pageID: check.id).environmentObject(model) }
         .interactiveDismissDisabled()
+        .onAppear { if ready && cleaned == nil { model.refreshPreview() } }
+        .onChange(of: ready) { _, r in if r && cleaned == nil { model.refreshPreview() } }
     }
 
-    /// Capture Page: rather than jumping to the result, the page grows to fill the screen while the rest of the photo
-    /// goes dark, then the cleaned page fades in over it; then the screens behind close without sliding.
+    private var buttons: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    model.discardNewPage(check.id)
+                    done(false)
+                } label: {
+                    Label(check.fromCamera ? "Retake" : "Other Photo",
+                          systemImage: check.fromCamera ? "arrow.counterclockwise" : "photo.on.rectangle.angled")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                Button { showCorners = true } label: {
+                    // one short word, so both buttons stay on one line and the same size (Dec 22)
+                    Label("Adjust", systemImage: "perspective")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .disabled(!ready)
+            }
+            .modifier(GlassButton(prominent: false))
+            .tint(.white)
+            Button { capturePage() } label: {
+                Label("Capture Page", systemImage: "checkmark")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .modifier(GlassButton(prominent: true))
+            .tint(.green)
+            .disabled(!ready || cleaned == nil)
+        }
+    }
+
+    /// Naming the page, on this same screen (it used to be a separate screen sliding up over the picture).
+    private var nameField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Name this page")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                TextField(model.items.first(where: { $0.id == check.id })?.name ?? "", text: $name)
+                    .focused($nameFocused)
+                    .submitLabel(.done)
+                    .onSubmit(finish)
+                    .textInputAutocapitalization(.words)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                Button(action: finish) {
+                    Text("Continue")
+                        .font(.headline)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 36)
+                }
+                .modifier(GlassButton(prominent: true))
+                .tint(Theme.accent)
+            }
+        }
+        .frame(maxWidth: 600)
+    }
+
+    /// Capture Page: the photo's page bends straight into where the cleaned page will be while the rest goes dark,
+    /// the cleaned page fades in, then the name field appears.
     private func capturePage() {
-        let finish = {
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { done(true) }
+        guard cleaned != nil else { return }
+        let motion = !reduceMotion
+        if motion { withAnimation(.easeInOut(duration: 0.6)) { morph = true } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (motion ? 0.5 : 0)) {
+            withAnimation(.easeInOut(duration: 0.35)) { showResult = true }
         }
-        if reduceMotion {
-            withAnimation(.easeInOut(duration: 0.3)) { showResult = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { finish() }
-            return
+        DispatchQueue.main.asyncAfter(deadline: .now() + (motion ? 0.95 : 0.4)) {
+            withAnimation(.easeInOut(duration: 0.3)) { naming = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { nameFocused = true }
         }
-        withAnimation(.easeInOut(duration: 0.5)) { closing = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { withAnimation(.easeInOut(duration: 0.4)) { showResult = true } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { finish() }
     }
 
-    /// How to move the photo so the page's outline fills the screen: a scale about the outline's centre, then a shift
-    /// bringing that centre to the middle.
-    private func pageZoom(rect: CGRect, in size: CGSize) -> (scale: CGFloat, anchor: UnitPoint, offset: CGSize) {
+    /// Continue: keep the name, then close without sliding and fade from this picture into the page itself.
+    private func finish() {
+        if let item = model.items.first(where: { $0.id == check.id }) { model.rename(item, to: name) }
+        nameFocused = false
+        model.pageNamedInCheck(check.id)
+        if let cleaned { model.handoff = Handoff(image: cleaned, frame: resultFrame) }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { done(true) }
+    }
+
+    /// Where the cleaned page goes: as large as fits, where it then appears.
+    private func targetRect(in size: CGSize) -> CGRect {
+        if let c = cleaned { return fitRect(CGSize(width: c.width, height: c.height), in: size, inset: 16) }
         let q = model.sessionQuad
-        guard q.count == 4, model.photoSize.width > 0, size.width > 0, size.height > 0 else { return (1, .center, .zero) }
-        let s = rect.width / model.photoSize.width
-        let xs = q.map { rect.minX + $0.x * s }, ys = q.map { rect.minY + $0.y * s }
-        let box = CGRect(x: xs.min()!, y: ys.min()!, width: max(1, xs.max()! - xs.min()!), height: max(1, ys.max()! - ys.min()!))
-        let target = fitRect(box.size, in: size, inset: 16)
-        let scale = target.width / box.width
-        return (scale, UnitPoint(x: box.midX / size.width, y: box.midY / size.height),
-                CGSize(width: size.width / 2 - box.midX, height: size.height / 2 - box.midY))
+        guard q.count == 4 else { return fitRect(model.photoSize, in: size, inset: 16) }
+        let w = (hypot(q[1].x - q[0].x, q[1].y - q[0].y) + hypot(q[2].x - q[3].x, q[2].y - q[3].y)) / 2
+        let h = (hypot(q[3].x - q[0].x, q[3].y - q[0].y) + hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2
+        return fitRect(CGSize(width: max(1, w), height: max(1, h)), in: size, inset: 16)
     }
 
-    /// Black outside the page's outline (fades in as the page fills the screen).
+    private func quadOnScreen(_ rect: CGRect) -> [CGPoint] {
+        let q = model.sessionQuad
+        guard q.count == 4, model.photoSize.width > 0 else { return corners(of: rect) }
+        let s = rect.width / model.photoSize.width
+        return q.map { CGPoint(x: rect.minX + $0.x * s, y: rect.minY + $0.y * s) }
+    }
+
+    private func corners(of r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+    }
+
+    /// Dark outside the page's outline (fades in as the page straightens).
     private func outside(_ rect: CGRect) -> some View {
         Canvas { ctx, size in
             let q = model.sessionQuad
@@ -153,7 +219,7 @@ struct PageCheckView: View {
             var page = Path()
             page.addLines(q.map { CGPoint(x: rect.minX + $0.x * s, y: rect.minY + $0.y * s) })
             page.closeSubpath()
-            var all = Path(CGRect(origin: .zero, size: size).insetBy(dx: -2000, dy: -2000))
+            var all = Path(CGRect(origin: .zero, size: size).insetBy(dx: -4000, dy: -4000))
             all.addPath(page)
             ctx.fill(all, with: .color(Color(white: 0.07)), style: FillStyle(eoFill: true))
         }
@@ -233,5 +299,72 @@ private struct GlassButton: ViewModifier {
         } else {
             if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
         }
+    }
+}
+
+/// Bends a view so the four points `from` land on `to`, a share `t` of the way (a perspective transform through
+/// the in-between corners, so the photo's page straightens smoothly).
+struct QuadWarp: GeometryEffect {
+    var t: CGFloat
+    let from: [CGPoint]
+    let to: [CGPoint]
+    var animatableData: CGFloat { get { t } set { t = newValue } }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard t > 0.0001, from.count == 4, to.count == 4 else { return ProjectionTransform() }
+        let mid = (0..<4).map { CGPoint(x: from[$0].x + (to[$0].x - from[$0].x) * t, y: from[$0].y + (to[$0].y - from[$0].y) * t) }
+        guard let h = Self.homography(from, mid) else { return ProjectionTransform() }
+        // h maps column vectors (x, y, 1); ProjectionTransform multiplies row vectors, so it takes the transpose
+        var m = ProjectionTransform()
+        m.m11 = h[0]; m.m21 = h[1]; m.m31 = h[2]
+        m.m12 = h[3]; m.m22 = h[4]; m.m32 = h[5]
+        m.m13 = h[6]; m.m23 = h[7]; m.m33 = 1
+        return m
+    }
+
+    /// The 3x3 perspective transform (row by row, last entry 1) taking four points to four others.
+    static func homography(_ a: [CGPoint], _ b: [CGPoint]) -> [CGFloat]? {
+        var M = [[Double]](repeating: [Double](repeating: 0, count: 9), count: 8)
+        for i in 0..<4 {
+            let x = Double(a[i].x), y = Double(a[i].y), u = Double(b[i].x), v = Double(b[i].y)
+            M[2 * i] = [x, y, 1, 0, 0, 0, -u * x, -u * y, u]
+            M[2 * i + 1] = [0, 0, 0, x, y, 1, -v * x, -v * y, v]
+        }
+        for k in 0..<8 {
+            var p = k
+            for r in (k + 1)..<8 where abs(M[r][k]) > abs(M[p][k]) { p = r }
+            if abs(M[p][k]) < 1e-12 { return nil }
+            M.swapAt(k, p)
+            for r in 0..<8 where r != k {
+                let f = M[r][k] / M[k][k]
+                if f != 0 { for c in k..<9 { M[r][c] -= f * M[k][c] } }
+            }
+        }
+        return (0..<8).map { CGFloat(M[$0][8] / M[$0][$0]) }
+    }
+}
+
+/// The last picture of the page check, laid over everything while it fades into the page beneath (Dec 22).
+struct Handoff: Identifiable {
+    let id = UUID()
+    let image: CGImage
+    let frame: CGRect          // on screen
+}
+
+struct HandoffView: View {
+    let handoff: Handoff
+    @State private var shown = true
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(white: 0.07)
+            Image(decorative: handoff.image, scale: 1)
+                .resizable()
+                .frame(width: handoff.frame.width, height: handoff.frame.height)
+                .position(x: handoff.frame.midX, y: handoff.frame.midY)
+        }
+        .ignoresSafeArea()
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(false)
+        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { withAnimation(.easeOut(duration: 0.45)) { shown = false } } }
     }
 }

@@ -154,6 +154,7 @@ final class AppModel: ObservableObject {
     @Published var showCamera = false
     @Published var showLibrary = false
     @Published var pageCheck: PageCheck?            // a photo from the library, edges to be checked
+    @Published var handoff: Handoff?                // the page check's last picture, fading into the page (Dec 22)
     @Published var showShare = false
     @Published var showGuide = false
     @Published var feedbackFor: FeedbackTarget?      // the Send Feedback form, about a page or not
@@ -368,10 +369,10 @@ final class AppModel: ObservableObject {
         return id
     }
 
-    /// The edges of a new page from the library were accepted: on to naming it.
-    func pageCheckAccepted(_ id: UUID) {
-        guard let item = items.first(where: { $0.id == id }) else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.namingItem = item }
+    /// A new page was named on the page check screen (Dec 22), so it isn't asked again when the camera closes.
+    func pageNamedInCheck(_ id: UUID) {
+        if nameAfterCamera?.id == id { nameAfterCamera = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { if self.handoff != nil { self.handoff = nil } }
     }
 
     /// A new page whose photo is being retaken or chosen again: it goes, without asking.
