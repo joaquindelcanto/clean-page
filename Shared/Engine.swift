@@ -363,6 +363,19 @@ enum Engine {
         return PrintInfo(width: p.width, height: p.height, nativeDPI: Double(p.rect.w) / p.width)
     }
 
+    /// Where the whole straightened page lies in the cleaned picture, as fractions of the picture's width and height
+    /// (it can reach past the edges where the picture is cropped, or sit inside margins). Used to bend the photo's page
+    /// exactly onto the cleaned picture (Dec 29).
+    static func pageInPicture(_ s: PageSession, settings: PhotoSettings) -> CGRect? {
+        let src = s.preview
+        var a = adjustedAnalysis(s, settings)
+        var mainR = CPRect(), igR = CPRect()
+        cp_layout(&a, Int32(src.width), Int32(src.height), settings.keepPage ? 1 : 0, Float(settings.margin), &mainR, &igR)
+        guard mainR.w > 0, mainR.h > 0 else { return nil }
+        let w = CGFloat(mainR.w), h = CGFloat(mainR.h)
+        return CGRect(x: -CGFloat(mainR.x) / w, y: -CGFloat(mainR.y) / h, width: CGFloat(src.width) / w, height: CGFloat(src.height) / h)
+    }
+
     static func render(_ s: PageSession, settings: PhotoSettings, full: Bool, output: OutputKind) -> PixelBuffer? {
         let src = full ? s.page : s.preview
         var a = adjustedAnalysis(s, settings)

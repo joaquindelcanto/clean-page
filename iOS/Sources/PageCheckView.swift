@@ -12,8 +12,8 @@ struct PageCheckView: View {
     @State private var showFeedback = false
     // Capture Page (Dec 22): the photo's page is straightened into the cleaned page's place, the cleaned page fades
     // in, and the name field appears on the same screen; Continue fades into the page itself.
-    @State private var morph = false            // the photo's page bends into the cleaned page's rectangle
-    @State private var showResult = false       // the cleaned page fades in over it
+    @State private var morph = false            // the photo's page bends onto where the page lies in the cleaned picture
+    @State private var showResult = false       // the cleaned picture fades in over it at the same time
     @State private var naming = false           // the name field instead of the buttons
     @State private var name = ""
     @FocusState private var nameFocused: Bool
@@ -28,7 +28,8 @@ struct PageCheckView: View {
             VStack(spacing: 0) {
                 GeometryReader { geo in
                     let rect = fitRect(model.photoSize, in: geo.size, inset: 16)
-                    let target = targetRect(in: geo.size)
+                    let target = targetRect(in: geo.size)          // the photo's page lands here ...
+                    let landing = finalRect(in: geo.size)          // ... inside the cleaned picture's place
                     ZStack {
                         if ready, let image = model.originalImage {
                             if !showResult || !naming {
@@ -42,9 +43,10 @@ struct PageCheckView: View {
                                 }
                                 .frame(width: geo.size.width, height: geo.size.height)
                                 .modifier(QuadWarp(t: morph ? 1 : 0, from: quadOnScreen(rect), to: corners(of: target)))
+                                .opacity(showResult ? 0 : 1)
                             }
                             if let cleaned {
-                                let r2 = naming ? fitRect(CGSize(width: cleaned.width, height: cleaned.height), in: geo.size, inset: 16) : target
+                                let r2 = landing
                                 Image(decorative: cleaned, scale: 1)
                                     .resizable()
                                     .frame(width: r2.width, height: r2.height)
@@ -163,16 +165,18 @@ struct PageCheckView: View {
         .frame(maxWidth: 600)
     }
 
-    /// Capture Page: the photo's page bends straight into where the cleaned page will be while the rest goes dark,
-    /// the cleaned page fades in, then the name field appears.
+    /// Capture Page, in one motion: the photo's page bends straight onto exactly where the page lies in the cleaned
+    /// picture, while the cleaned picture (with its margins) fades in over it, so it lands on the result; then the
+    /// name field appears.
     private func capturePage() {
         guard cleaned != nil else { return }
-        let motion = !reduceMotion
-        if motion { withAnimation(.easeInOut(duration: 0.6)) { morph = true } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (motion ? 0.5 : 0)) {
-            withAnimation(.easeInOut(duration: 0.35)) { showResult = true }
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.3)) { showResult = true }
+        } else {
+            withAnimation(.easeInOut(duration: 0.75)) { morph = true }
+            withAnimation(.easeInOut(duration: 0.5).delay(0.25)) { showResult = true }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (motion ? 0.95 : 0.4)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.35 : 0.8)) {
             withAnimation(.easeInOut(duration: 0.3)) { naming = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { nameFocused = true }
         }
@@ -189,14 +193,20 @@ struct PageCheckView: View {
         withTransaction(t) { done(true) }
     }
 
-    /// Where the cleaned page goes: as large as fits, where it then appears.
-    private func targetRect(in size: CGSize) -> CGRect {
+    /// Where the cleaned picture goes: as large as fits.
+    private func finalRect(in size: CGSize) -> CGRect {
         if let c = cleaned { return fitRect(CGSize(width: c.width, height: c.height), in: size, inset: 16) }
-        let q = model.sessionQuad
-        guard q.count == 4 else { return fitRect(model.photoSize, in: size, inset: 16) }
-        let w = (hypot(q[1].x - q[0].x, q[1].y - q[0].y) + hypot(q[2].x - q[3].x, q[2].y - q[3].y)) / 2
-        let h = (hypot(q[3].x - q[0].x, q[3].y - q[0].y) + hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2
-        return fitRect(CGSize(width: max(1, w), height: max(1, h)), in: size, inset: 16)
+        return fitRect(model.photoSize, in: size, inset: 16)
+    }
+
+    /// Where the photo's page lands: where the whole page lies within the cleaned picture (past its edges where
+    /// the picture is cropped).
+    private func targetRect(in size: CGSize) -> CGRect {
+        let f = finalRect(in: size)
+        if cleaned != nil, let p = model.pageInPicture {
+            return CGRect(x: f.minX + p.minX * f.width, y: f.minY + p.minY * f.height, width: p.width * f.width, height: p.height * f.height)
+        }
+        return f
     }
 
     private func quadOnScreen(_ rect: CGRect) -> [CGPoint] {

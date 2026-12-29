@@ -202,6 +202,11 @@ final class AppModel: ObservableObject {
     private let work = DispatchQueue(label: "cleanpage.work", qos: .userInitiated)
     private let thumbs = DispatchQueue(label: "cleanpage.thumbs", qos: .utility)
     private var session: PageSession?
+    /// Where the selected page's whole straightened page lies in its cleaned picture (fractions; see Engine).
+    var pageInPicture: CGRect? {
+        guard let s = session, let item = selectedItem, sessionItem == item.id else { return nil }
+        return Engine.pageInPicture(s, settings: item.settings)
+    }
     private var sessionItem: UUID?
     private let loadTicket = Ticket()
     private let renderTicket = Ticket()
