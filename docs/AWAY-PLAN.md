@@ -75,10 +75,11 @@ Pages on coloured card or kraft paper still turn white (HANDOFF: "Not yet: light
 can't tell kraft paper from white paper under warm light by colour alone; look for other signs (the page outline's
 surroundings, the colour in shade vs. light, what the ink looks like, saturation well beyond any lamp's) and keep
 such a surface's colour the way dark surfaces are kept (`CPAnalysis.surface = 1`). It must not change white paper:
-check with `tools/test_core.py` that the samples come out the same before and after. The owner's samples, if he
-agreed to it, are in the private repository under `samples/` (his own artwork: use them only inside the
-workspace, never publish them, never put them in the public repository or a build log). Without them, don't
-change anything that affects white paper; write in the log what you would check.
+check with `tools/test_core.py` that the samples come out the same before and after (build the core with
+`gcc -O2 -shared -fPIC -o tools/libcp.so Core/cleanpage_core.c -lm`; keep a copy of the library built from `main`
+to compare against, and never overwrite a library that is loaded). The owner's 21 samples are in the private
+repository under `samples/` (his permission, Dec 29). They are his own artwork: use them only inside the
+workspace, never publish them, never put them in the public repository or a build log.
 
 ### 5. Android groundwork (`away/android`)
 Planned in the project's `claude/clean-page-mobile-plan.md` (Project doc). A Kotlin + Jetpack Compose app in
