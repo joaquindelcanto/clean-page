@@ -25,6 +25,7 @@ protocol BookPageItem: AnyObject {
     var rotation: Int { get set }
     var quad: [CGPoint]? { get set }
     var settings: PhotoSettings { get set }
+    var hidden: Bool { get set }                    // in the Hidden collection (Dec 29)
 }
 
 extension BookPageItem {
@@ -49,6 +50,7 @@ protocol BookLibrary: AnyObject {
     var bookAlert: BookAlert? { get set }           // questions and results when a book file is opened
     var bookBusy: String? { get set }               // "Making the book file…" while it works
     var deviceName: String { get }                  // "iPhone", "iPad", "Mac": names a kept-both copy
+    var hiddenUnlocked: Bool { get }                // the Hidden collection is open: its pages show in books too
     func makePage(_ record: ProjectRecord) -> Page                              // a page in All Pages, from disk
     func makeReceived(_ record: ProjectRecord, info: ReceivedStore.Info) -> Page  // a received picture, from disk
     func pageArrived(_ page: Page)                  // a new page in All Pages: watch it, load its thumbnail
@@ -157,6 +159,12 @@ extension BookLibrary {
 
     /// A book's pages that still exist, in order.
     func pageItems(of book: BookRecord) -> [Page] { book.pages.compactMap { pageItem($0) } }
+
+    /// What a book shows: hidden pages only while the Hidden collection is unlocked, as in Photos' albums (Dec 29).
+    func shownItem(_ id: UUID) -> Page? { pageItem(id).flatMap { !$0.hidden || hiddenUnlocked ? $0 : nil } }
+    func shownPages(of book: BookRecord) -> [Page] { book.pages.compactMap { shownItem($0) } }
+    /// How many of a book's pages are hidden (asked about when the book is sent).
+    func hiddenCount(of book: BookRecord) -> Int { pageItems(of: book).filter(\.hidden).count }
 }
 
 extension BookLibrary {
@@ -214,9 +222,9 @@ extension BookLibrary {
 
     /// Makes a book file to send. For your other devices: each page's photo and edits. For someone else: each
     /// page's finished picture, signed, without private notes.
-    func makeBookFile(_ bookID: UUID, forOthers: Bool, done: @escaping (URL?, String) -> Void) {
+    func makeBookFile(_ bookID: UUID, forOthers: Bool, includeHidden: Bool = true, done: @escaping (URL?, String) -> Void) {
         guard let book = book(bookID) else { return }
-        let pages: [Page] = pageItems(of: book)
+        let pages: [Page] = pageItems(of: book).filter { includeHidden || !$0.hidden }
         let jobs: [SendJob] = pages.map { item in
             SendJob(record: item.record, url: item.url, fingerprint: fingerprint(item), isReceived: item.isReceived,
                     signature: item.isReceived ? nil : Signature.make(details: item.details))
@@ -260,6 +268,7 @@ extension BookLibrary {
                 r.rotation = 0
                 r.quad = nil
                 r.settings = PhotoSettings()
+                r.hidden = false                 // whether to show it is up to them
                 r.originalFileName = "picture.jpg"
                 files[r.id] = file
                 entries.append(BookFile.Page(id: r.id, kind: .picture, record: r, fileName: "picture.jpg", fingerprint: job.fingerprint))
@@ -594,6 +603,7 @@ extension BookLibrary {
                         r.rotation = 0
                         r.quad = nil
                         r.settings = PhotoSettings()
+                        r.hidden = false
                     }
                     r.originalFileName = "picture.jpg"
                     let info = ReceivedStore.Info(fingerprint: p.fingerprint, from: from)

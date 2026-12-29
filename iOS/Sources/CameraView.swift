@@ -451,7 +451,7 @@ struct CameraScreen: View {
         HStack {
             Button { openLibrary() } label: {
                 Group {
-                    if let t = model.items.first?.thumbnail {
+                    if let t = model.items.first(where: { !$0.hidden })?.thumbnail {
                         Image(uiImage: t).resizable().scaledToFill()
                     } else {
                         Image(systemName: "photo").font(.title3)

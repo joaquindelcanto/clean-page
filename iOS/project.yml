@@ -50,6 +50,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Clean Page uses the camera to photograph your drawings.
         NSPhotoLibraryAddUsageDescription: Clean Page saves your cleaned pictures to Photos when you ask it to.
+        NSFaceIDUsageDescription: Clean Page uses Face ID to open your hidden pages.
         UILaunchScreen: {}
         # Book files (.cleanbook, Dec 20): Clean Page opens them from AirDrop, Messages, Mail and Files.
         CFBundleDocumentTypes:

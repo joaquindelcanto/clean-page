@@ -23,6 +23,9 @@ struct ProjectRecord: Codable, Identifiable {
     var sourcePath: String?
     var sourceBookmark: Data?
     var originalFileName: String?
+    // Hidden (Dec 29, owner's idea report): left out of All Pages and kept in the Hidden collection, which opens
+    // only with Face ID / Touch ID / the device password. A lock, not encryption (owner's choice).
+    var hidden = false
 
     init(id: UUID = UUID(), created: Date = Date(), name: String, rotation: Int = 0, quad: [CGPoint]? = nil,
          settings: PhotoSettings = PhotoSettings(), sourcePath: String? = nil, sourceBookmark: Data? = nil,
@@ -43,6 +46,7 @@ struct ProjectRecord: Codable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, created, modified, name, rotation, quad, settings, sourcePath, sourceBookmark, originalFileName
         case dateMade, media, about = "description", notes, artist
+        case hidden
     }
 
     func encode(to encoder: Encoder) throws {
@@ -63,6 +67,7 @@ struct ProjectRecord: Codable, Identifiable {
         if !details.about.isEmpty { try c.encode(details.about, forKey: .about) }
         if !details.notes.isEmpty { try c.encode(details.notes, forKey: .notes) }
         if !details.artist.isEmpty { try c.encode(details.artist, forKey: .artist) }
+        if hidden { try c.encode(true, forKey: .hidden) }
     }
 
     init(from decoder: Decoder) throws {
@@ -82,6 +87,7 @@ struct ProjectRecord: Codable, Identifiable {
                               about: (try? c.decodeIfPresent(String.self, forKey: .about)) ?? "",
                               notes: (try? c.decodeIfPresent(String.self, forKey: .notes)) ?? "",
                               artist: (try? c.decodeIfPresent(String.self, forKey: .artist)) ?? "")
+        hidden = (try? c.decodeIfPresent(Bool.self, forKey: .hidden)) ?? false
     }
 }
 

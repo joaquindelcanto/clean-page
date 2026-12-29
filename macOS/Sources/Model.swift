@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import ImageIO
+import LocalAuthentication
 
 /// One photo in the list. It is a saved project: every change is written to disk (see ProjectStore), so it
 /// reopens exactly as it was left, even after quitting the app.
@@ -20,6 +21,7 @@ final class PhotoItem: ObservableObject, Identifiable {
     @Published var details = PageDetails() { didSet { changed() } }   // date or year made, media, description, notes
     @Published var rotation = 0 { didSet { changed() } }          // quarter turns clockwise
     var quad: [CGPoint]? { didSet { changed() } }                 // nil = find the page automatically
+    @Published var hidden = false { didSet { changed() } }        // in the Hidden collection (Dec 29)
     var missing = false                // Clean Page's copy of the photo could not be found
     var onChange: (() -> Void)?
     // A finished picture that came in someone's book (Shared/BookLibrary.swift): kept in its own folder, shown as it
@@ -50,6 +52,7 @@ final class PhotoItem: ObservableObject, Identifiable {
         self.rotation = r.rotation
         self.quad = r.quad
         self.settings = r.settings
+        self.hidden = r.hidden
         self.missing = !FileManager.default.fileExists(atPath: url.path)
     }
 
@@ -75,6 +78,7 @@ final class PhotoItem: ObservableObject, Identifiable {
         var r = ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
                               sourcePath: sourcePath, originalFileName: originalFileName)
         r.details = details
+        r.hidden = hidden
         return r
     }
 
@@ -111,7 +115,11 @@ final class Ticket {
 }
 
 final class AppModel: ObservableObject {
-    @Published var items: [PhotoItem] = []
+    @Published var items: [PhotoItem] = []              // hidden ones too
+    // Hidden pages (Dec 29, owner's idea report): left out of Pages; the Hidden section opens with Touch ID or the
+    // Mac's password, and locks again when Clean Page is hidden, the screen locks or the Mac sleeps.
+    @Published var hiddenUnlocked = false
+    @Published var hideReminder = false
     @Published var selection: UUID? { didSet { if selection != oldValue { loadSession(); if selection != nil { openBook = nil } } } }
     // Books (Dec 21; shared rules in Shared/BookLibrary.swift)
     @Published var books: [BookRecord] = [] { didSet { if books != oldValue { BookStore.shared.save(books) } } }
@@ -157,6 +165,12 @@ final class AppModel: ObservableObject {
     private var scrollMonitor: Any?
 
     init() {
+        let lock: (Notification) -> Void = { [weak self] _ in self?.lockHidden() }
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main, using: lock)
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main, using: lock)
         loadSavedProjects()
         books = BookStore.shared.load()
         loadReceived()
@@ -183,6 +197,46 @@ final class AppModel: ObservableObject {
     private let renderTicket = Ticket()
 
     var selectedItem: PhotoItem? { items.first { $0.id == selection } }
+
+    /// The pages in the Pages list (not hidden).
+    var visibleItems: [PhotoItem] { items.filter { !$0.hidden } }
+
+    // MARK: hidden pages
+
+    static let hideReminderText = "Hidden pages are kept in Hidden, at the bottom of the list, which opens with Touch ID or your Mac's password. Your own photo file is not hidden: move or delete it in Finder or Photos too."
+
+    /// Touch ID or the Mac's password; on the main queue, true if it was the owner.
+    func authenticate(_ reason: String, then done: @escaping (Bool) -> Void) {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { done(true); return }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    func openHidden() {
+        authenticate("see your hidden pages") { ok in if ok { self.hiddenUnlocked = true } }
+    }
+
+    func lockHidden() {
+        guard hiddenUnlocked else { return }
+        hiddenUnlocked = false
+        if selectedItem?.hidden == true { selection = visibleItems.first?.id }
+    }
+
+    /// Hides or shows a page. Hiding the selected page while Hidden is locked moves on to the next one.
+    func setHidden(_ id: UUID, _ hide: Bool) {
+        guard let item = items.first(where: { $0.id == id }), item.hidden != hide else { return }
+        if hide && !hiddenUnlocked && selection == id {
+            let list = visibleItems
+            if let i = list.firstIndex(where: { $0.id == id }) {
+                selection = (list[(i + 1)...].first ?? list[..<i].last)?.id
+            }
+        }
+        item.hidden = hide
+        if hide { hideReminder = true }
+    }
 
     // MARK: print size
 
@@ -239,7 +293,7 @@ final class AppModel: ObservableObject {
             loadThumbnail(item)
         }
         updateStorageUsed()
-        DispatchQueue.main.async { if self.selection == nil { self.selection = self.items.first?.id } }
+        DispatchQueue.main.async { if self.selection == nil { self.selection = self.visibleItems.first?.id } }
     }
 
     /// Works out how much room the photo copies take, in the background.
@@ -337,7 +391,7 @@ final class AppModel: ObservableObject {
     // Removing asks first (the Delete key, the x on a row, the context menu and Remove All all go through these).
     func requestRemove(_ id: UUID) { removalRequest = .one(id) }
     func requestRemoveSelected() { if let id = selection { requestRemove(id) } }
-    func requestRemoveAll() { if !items.isEmpty { removalRequest = .all } }
+    func requestRemoveAll() { if !visibleItems.isEmpty { removalRequest = .all } }   // hidden pages stay
 
     func confirmRemoval(_ request: RemovalRequest?) {
         removalRequest = nil
@@ -355,7 +409,8 @@ final class AppModel: ObservableObject {
             let name = items.first { $0.id == id }?.name ?? "this photo"
             return "Remove “" + name + "”?"
         case .all:
-            return items.count == 1 ? "Remove 1 photo?" : "Remove all " + String(items.count) + " photos?"
+            let n = visibleItems.count
+            return n == 1 ? "Remove 1 photo?" : "Remove all " + String(n) + " photos?"
         case nil:
             return ""
         }
@@ -383,20 +438,22 @@ final class AppModel: ObservableObject {
         ProjectStore.shared.delete(id)
         books = books.map { b in var b = b; b.pages.removeAll { $0 == id }; if b.coverPage == id { b.coverPage = nil }; return b }
         if selection == id {
-            selection = items.isEmpty ? nil : items[min(index, items.count - 1)].id
+            let list = items.filter { !$0.hidden || hiddenUnlocked }
+            selection = list.isEmpty ? nil : list[min(index, list.count - 1)].id
         }
         updateStorageUsed()
     }
 
     private func removeAll() {
-        for item in items {
+        let going = visibleItems
+        for item in going {
             pendingSaves[item.id]?.cancel()
+            pendingSaves[item.id] = nil
             item.onChange = nil
             ProjectStore.shared.delete(item.id)
         }
-        pendingSaves.removeAll()
-        let gone = Set(items.map(\.id))
-        items.removeAll()
+        let gone = Set(going.map(\.id))
+        items.removeAll { gone.contains($0.id) }
         books = books.map { b in var b = b; b.pages.removeAll { gone.contains($0) }; return b }
         selection = nil
         updateStorageUsed()
@@ -777,7 +834,7 @@ final class AppModel: ObservableObject {
     /// Saves the chosen pictures into `folder`. `original` also saves a copy of the photo as it was taken, named
     /// "[ORIGINAL] name" when `originalPrefix` is on, otherwise "name original".
     func export(all: Bool, instagram: Bool, png: Bool, folder: URL, original: Bool, originalPrefix: Bool) {
-        let targets: [PhotoItem] = all ? items : (selectedItem.map { [$0] } ?? [])
+        let targets: [PhotoItem] = all ? visibleItems : (selectedItem.map { [$0] } ?? [])   // hidden pages only one by one
         guard !targets.isEmpty, !exporting else { return }
         let sign = signShare
         exporting = true

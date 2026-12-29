@@ -39,7 +39,7 @@ struct BookCoverView: View {
                     Spacer(minLength: 0)
                 }
                 VStack(spacing: w * 0.05) {
-                    CoverWindow(item: book.coverID.flatMap { model.pageItem($0) }, width: w * 0.56, height: h * 0.5)
+                    CoverWindow(item: book.coverID.flatMap { model.shownItem($0) }, width: w * 0.56, height: h * 0.5)
                     Text(book.title.isEmpty ? "Untitled" : book.title)
                         .font(.system(size: max(6, w * 0.1), weight: .regular, design: .serif))
                         .lineLimit(2)
@@ -168,7 +168,7 @@ struct BooksSection: View {
     }
 
     private func caption(_ b: BookRecord) -> String {
-        let n = model.pageItems(of: b).count
+        let n = model.shownPages(of: b).count
         let pages: String = n == 1 ? "1 page" : String(n) + " pages"
         guard let from = b.from, !from.name.isEmpty else { return pages }
         return from.name
@@ -329,7 +329,7 @@ private struct BookReader: View {
     var body: some View {
         GeometryReader { geo in
             let landscape: Bool = geo.size.width > geo.size.height
-            let pages: [PhotoItem] = model.pageItems(of: book)
+            let pages: [PhotoItem] = model.shownPages(of: book)
             ZStack {
                 (show ? Color.black : BookTheme.backdrop).ignoresSafeArea()
                 if landscape {

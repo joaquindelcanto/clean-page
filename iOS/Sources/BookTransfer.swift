@@ -30,20 +30,50 @@ extension AppModel: BookLibrary {
 
 extension AppModel {
 
-    /// Opens the share menu with a book file; sent to your own devices, the book remembers the version sent.
+    /// Opens the share menu with a book file; sent to your own devices, the book remembers the version sent. A book
+    /// with hidden pages first asks whether to send them (Dec 29).
     func sendBook(_ bookID: UUID, forOthers: Bool) {
-        makeBookFile(bookID, forOthers: forOthers) { url, version in
+        if let b = book(bookID), hiddenCount(of: b) > 0 {
+            sendQuestion = SendQuestion(bookID: bookID, forOthers: forOthers, hidden: hiddenCount(of: b))
+            return
+        }
+        sendBook(bookID, forOthers: forOthers, includeHidden: true)
+    }
+
+    /// The answer to "Include hidden pages?": including them needs Face ID or the passcode, unless Hidden is open.
+    func answerSendQuestion(_ q: SendQuestion, include: Bool) {
+        sendQuestion = nil
+        guard include, !hiddenUnlocked else {
+            sendBook(q.bookID, forOthers: q.forOthers, includeHidden: include)
+            return
+        }
+        authenticate("Send the book's hidden pages.") { ok in
+            if ok { self.sendBook(q.bookID, forOthers: q.forOthers, includeHidden: true) }
+        }
+    }
+
+    private func sendBook(_ bookID: UUID, forOthers: Bool, includeHidden: Bool) {
+        makeBookFile(bookID, forOthers: forOthers, includeHidden: includeHidden) { url, version in
             guard let url else {
                 self.message = "The book file couldn't be made. Is the iPhone full?"
                 ProblemLog.note("Couldn't make a book file")
                 return
             }
             Presenter.share([url]) { completed in
-                if completed && !forOthers { self.updateBook(bookID) { $0.exchanged = version } }
+                // a copy without its hidden pages isn't this book's version, so the next one is still sent in full
+                if completed && !forOthers && includeHidden { self.updateBook(bookID) { $0.exchanged = version } }
             }
         }
     }
 
+}
+
+/// "This book has hidden pages: send them too?"
+struct SendQuestion: Identifiable {
+    let id = UUID()
+    let bookID: UUID
+    let forOthers: Bool
+    let hidden: Int
 }
 
 /// The questions and results of opening a book file, and the "working on it" card. Attached to the home screen
@@ -70,6 +100,16 @@ struct BookTransferAlerts: ViewModifier {
                 }
             } message: { alert in
                 Text(messageText(alert))
+            }
+            .alert(model.sendQuestion.map { $0.hidden == 1 ? "Include the Hidden Page?" : "Include the \($0.hidden) Hidden Pages?" } ?? "",
+                   isPresented: Binding(get: { active && model.sendQuestion != nil }, set: { if !$0 { model.sendQuestion = nil } }),
+                   presenting: model.sendQuestion) { q in
+                Button(q.hidden == 1 ? "Include It" : "Include Them") { model.answerSendQuestion(q, include: true) }
+                Button(q.hidden == 1 ? "Leave It Out" : "Leave Them Out") { model.answerSendQuestion(q, include: false) }
+                Button("Cancel", role: .cancel) {}
+            } message: { q in
+                Text(q.forOthers ? "This book has hidden pages. Whoever you send it to will be able to see them."
+                     : "This book has hidden pages. On your other device they stay hidden.")
             }
             .overlay {
                 if active, let busy = model.bookBusy {

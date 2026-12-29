@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import ImageIO
+import LocalAuthentication
 
 /// One page the user is working on. It is a saved project: the photo is copied into the project's folder and
 /// every change is written to disk (ProjectStore), so it reopens exactly as it was left.
@@ -14,6 +15,7 @@ final class PhotoItem: ObservableObject, Identifiable {
     @Published var rotation: Int { didSet { changed() } }           // quarter turns clockwise
     @Published var settings: PhotoSettings { didSet { changed() } }
     var quad: [CGPoint]? { didSet { changed() } }                   // nil = find the page automatically
+    @Published var hidden: Bool { didSet { changed() } }            // in the Hidden collection (Dec 29)
     @Published var thumbnail: UIImage?
     var onChange: (() -> Void)?
     // A finished picture that came in someone's book (BookTransfer.swift): kept in its own folder, shown as it is,
@@ -32,6 +34,7 @@ final class PhotoItem: ObservableObject, Identifiable {
         rotation = r.rotation
         quad = r.quad
         settings = r.settings
+        hidden = r.hidden
     }
 
     var folder: URL { receivedFolder ?? ProjectStore.shared.folder(for: id) }
@@ -45,6 +48,7 @@ final class PhotoItem: ObservableObject, Identifiable {
         var r = ProjectRecord(id: id, created: created, name: name, rotation: rotation, quad: quad, settings: settings,
                               originalFileName: originalFileName)
         r.details = details
+        r.hidden = hidden
         return r
     }
 
@@ -108,7 +112,13 @@ final class Ticket {
 }
 
 final class AppModel: ObservableObject {
-    @Published var items: [PhotoItem] = []                  // newest first
+    @Published var items: [PhotoItem] = []                  // newest first, hidden ones too
+    // Hidden pages (Dec 29, owner's idea report): left out of All Pages; the Hidden collection opens with Face ID,
+    // Touch ID or the passcode, and locks again when Clean Page goes to the background.
+    @Published var hiddenUnlocked = false
+    @Published var showingHidden = false                    // the grid (and swiping between pages) shows the Hidden collection
+    @Published var hideReminder = false                     // "the original may still be in Photos", after hiding a page
+    @Published var sendQuestion: SendQuestion?              // "include the hidden pages?" before a book is sent
     @Published var selection: UUID? {
         didSet {
             guard selection != oldValue else { return }
@@ -299,6 +309,71 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The pages the grid shows and that can be swiped through: All Pages, or the Hidden collection.
+    var shownItems: [PhotoItem] { items.filter { $0.hidden == showingHidden } }
+
+    /// Opens the Hidden collection after Face ID, Touch ID or the passcode.
+    func openHidden() {
+        if hiddenUnlocked { showingHidden = true; return }
+        authenticate("See your hidden pages.") { ok in
+            guard ok else { return }
+            self.hiddenUnlocked = true
+            self.showingHidden = true
+        }
+    }
+
+    /// Face ID, Touch ID or the device passcode; on the main queue, true if it was the owner. A device with no
+    /// passcode has nothing to check against, so it opens, as Photos does.
+    func authenticate(_ reason: String, then done: @escaping (Bool) -> Void) {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { done(true); return }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    /// Back to All Pages from the Hidden collection; `lock` closes it until it is unlocked again.
+    func closeHidden(lock: Bool) {
+        if lock, let item = selectedItem, item.hidden { leavePageAtOnce() }
+        showingHidden = false
+        if lock { hiddenUnlocked = false }
+    }
+
+    /// Clean Page went to the background: hidden pages are put away, and books show them only after unlocking.
+    func lockHidden() {
+        guard hiddenUnlocked || showingHidden else { return }
+        closeHidden(lock: true)
+    }
+
+    /// Closes the open page without its animation (a hidden page, when Clean Page is put away).
+    private func leavePageAtOnce() {
+        flight = nil
+        pageShown = nil
+        pageAnimator.set(0)
+        editing = false
+        if UIDevice.current.userInterfaceIdiom == .pad { selection = shownItems.first { !$0.hidden }?.id ?? items.first { !$0.hidden }?.id } else { selection = nil }
+    }
+
+    static let hideReminderText = "Hidden pages are kept in Hidden, at the bottom of All Pages, which opens with Face ID or your passcode. If the photo came from your photo library, the original is still there and not hidden: hide or delete it in the Photos app too."
+
+    /// Hides or shows pages. Hiding the open page while browsing All Pages moves on to the next one, as removing does.
+    func setHidden(_ ids: [UUID], _ hide: Bool) {
+        let changing = items.filter { ids.contains($0.id) && $0.hidden != hide }
+        guard !changing.isEmpty else { return }
+        if let sel = selection, changing.contains(where: { $0.id == sel }) {
+            let list = shownItems
+            if let i = list.firstIndex(where: { $0.id == sel }),
+               let next = (list[(i + 1)...].first { !ids.contains($0.id) } ?? list[..<i].last { !ids.contains($0.id) }) {
+                if pageShown != nil { preview = nil; editing = false; showPage(next.id) } else { selection = next.id }
+            } else if pageShown != nil {
+                closePage()
+            }
+        }
+        for item in changing { item.hidden = hide }
+        if hide { hideReminder = true }
+    }
+
     /// The page on screen: the selection, or for a moment after closing, the page whose editor is still animating away.
     var shownID: UUID? { selection ?? lingering }
     var selectedItem: PhotoItem? { items.first { $0.id == shownID } }
@@ -440,8 +515,9 @@ final class AppModel: ObservableObject {
         removalRequest = nil
         guard let ids = request?.ids else { return }
         // removing the page on screen (iPhone): show the next page instead, or the one before, as Photos does
-        if pageShown != nil, let sel = selection, ids.contains(sel), let i = items.firstIndex(where: { $0.id == sel }),
-           let next = (items[(i + 1)...].first { !ids.contains($0.id) } ?? items[..<i].last { !ids.contains($0.id) }) {
+        let list = shownItems
+        if pageShown != nil, let sel = selection, ids.contains(sel), let i = list.firstIndex(where: { $0.id == sel }),
+           let next = (list[(i + 1)...].first { !ids.contains($0.id) } ?? list[..<i].last { !ids.contains($0.id) }) {
             preview = nil                       // nothing to keep of a page that is going away
             editing = false
             showPage(next.id)
@@ -729,8 +805,9 @@ final class AppModel: ObservableObject {
 
     /// The pages on either side of the open one, ready before they are swiped to.
     private func preloadNeighbours() {
-        guard pageShown != nil, let i = items.firstIndex(where: { $0.id == selection }) else { return }
-        for j in [i + 1, i - 1] where items.indices.contains(j) { loadStill(items[j]) }
+        let list = shownItems
+        guard pageShown != nil, let i = list.firstIndex(where: { $0.id == selection }) else { return }
+        for j in [i + 1, i - 1] where list.indices.contains(j) { loadStill(list[j]) }
     }
 
     // MARK: sharing and saving

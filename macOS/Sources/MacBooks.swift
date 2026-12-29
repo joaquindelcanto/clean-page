@@ -34,14 +34,36 @@ extension AppModel: BookLibrary {
     }
 
     /// Makes a book file, then offers it to share or save. A book sent to your own devices remembers this version.
+    /// A book with hidden pages first asks whether to send them (Dec 29); including them needs Touch ID or the
+    /// password unless Hidden is open.
     func prepareBookFile(_ bookID: UUID, forOthers: Bool) {
-        makeBookFile(bookID, forOthers: forOthers) { url, version in
+        guard let b = book(bookID), hiddenCount(of: b) > 0 else { return buildBookFile(bookID, forOthers: forOthers, includeHidden: true) }
+        let n = hiddenCount(of: b)
+        let alert = NSAlert()
+        alert.messageText = n == 1 ? "Include the Hidden Page?" : "Include the \(n) Hidden Pages?"
+        alert.informativeText = forOthers ? "This book has hidden pages. Whoever you send it to will be able to see them."
+            : "This book has hidden pages. On your other devices they stay hidden."
+        alert.addButton(withTitle: n == 1 ? "Include It" : "Include Them")
+        alert.addButton(withTitle: n == 1 ? "Leave It Out" : "Leave Them Out")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            if hiddenUnlocked { buildBookFile(bookID, forOthers: forOthers, includeHidden: true) }
+            else { authenticate("send the book's hidden pages") { ok in if ok { self.buildBookFile(bookID, forOthers: forOthers, includeHidden: true) } } }
+        case .alertSecondButtonReturn:
+            buildBookFile(bookID, forOthers: forOthers, includeHidden: false)
+        default: break
+        }
+    }
+
+    private func buildBookFile(_ bookID: UUID, forOthers: Bool, includeHidden: Bool) {
+        makeBookFile(bookID, forOthers: forOthers, includeHidden: includeHidden) { url, version in
             guard let url else {
                 ProblemLog.note("Couldn't make a book file")
                 self.bookAlert = .done(title: "Couldn't Make the Book File", message: "Is the Mac's disk full?", undo: nil)
                 return
             }
-            if !forOthers { self.updateBook(bookID) { $0.exchanged = version } }
+            if !forOthers && includeHidden { self.updateBook(bookID) { $0.exchanged = version } }
             self.readyBookFile = ReadyBookFile(url: url, forOthers: forOthers)
         }
     }
@@ -166,7 +188,7 @@ struct BookCoverView: View {
                     Spacer(minLength: 0)
                 }
                 VStack(spacing: w * 0.05) {
-                    CoverWindow(item: book.coverID.flatMap { model.pageItem($0) }, width: w * 0.56, height: h * 0.5)
+                    CoverWindow(item: book.coverID.flatMap { model.shownItem($0) }, width: w * 0.56, height: h * 0.5)
                     Text(book.title.isEmpty ? "Untitled" : book.title)
                         .font(.system(size: max(6, w * 0.1), weight: .regular, design: .serif))
                         .lineLimit(2)
@@ -271,7 +293,7 @@ struct BookRow: View {
     }
 
     private var caption: String {
-        let n: Int = model.pageItems(of: book).count
+        let n: Int = model.shownPages(of: book).count
         let pages: String = n == 1 ? "1 page" : String(n) + " pages"
         guard let from = book.from else { return pages }
         return "From " + (from.name.isEmpty ? "someone" : from.name) + " · " + pages
@@ -298,7 +320,7 @@ struct BookView: View {
 
     var body: some View {
         if let book = model.book(bookID) {
-            let pages: [PhotoItem] = model.pageItems(of: book)
+            let pages: [PhotoItem] = model.shownPages(of: book)
             GeometryReader { geo in
                 let spread: Bool = geo.size.width > geo.size.height * 1.25 && !pages.isEmpty
                 VStack(spacing: 0) {
@@ -603,7 +625,7 @@ struct MacArrangeView: View {
 
     var body: some View {
         let book: BookRecord? = model.book(bookID)
-        let pages: [PhotoItem] = book.map { model.pageItems(of: $0) } ?? []
+        let pages: [PhotoItem] = book.map { model.shownPages(of: $0) } ?? []
         VStack(spacing: 0) {
             HStack {
                 Text("Arrange “" + (book?.title ?? "") + "”").font(.title3.bold())
@@ -644,7 +666,7 @@ struct MacArrangeView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 0) {
                     Text("All Pages").font(.headline).padding(12)
-                    List(model.items) { item in
+                    List(model.items.filter { !$0.hidden || model.hiddenUnlocked }) { item in
                         HStack {
                             StripThumb(item: item).frame(width: 34, height: 44).scaleEffect(0.74)
                             Text(item.name).lineLimit(2)
@@ -726,7 +748,7 @@ struct MacBookSettingsView: View {
                             }
                         }
                         Picker("Cover page", selection: Binding(get: { book.coverID }, set: { id in model.updateBook(bookID) { $0.coverPage = id } })) {
-                            ForEach(model.pageItems(of: book), id: \.id) { item in Text(item.name).tag(Optional(item.id)) }
+                            ForEach(model.shownPages(of: book), id: \.id) { item in Text(item.name).tag(Optional(item.id)) }
                         }
                         .disabled(book.pages.isEmpty)
                         Picker("Pages", selection: binding(\.layout)) {

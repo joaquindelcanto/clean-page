@@ -15,21 +15,29 @@ struct ProjectsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // Books first, then every page (user, Dec 19)
-                if !selecting {
+                if !selecting && !model.showingHidden {
                     BooksSection()
                         .padding(.bottom, 10)
                 }
-                // "All Pages" with the count on the same line, in place of the system's large title
+                // "All Pages" (or "Hidden") with the count on the same line, in place of the system's large title
+                let title: String = model.showingHidden ? "Hidden" : "All Pages"
+                let shown: [PhotoItem] = model.shownItems
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("All Pages").font(selecting ? .largeTitle.bold() : .title.bold())
-                    Text(String(model.items.count)).font(.title2).foregroundStyle(.secondary)
+                    Text(title).font(selecting ? .largeTitle.bold() : .title.bold())
+                    Text(String(shown.count)).font(.title2).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(model.items.count == 1 ? "All Pages, 1 page" : "All Pages, \(model.items.count) pages")
+                .accessibilityLabel(shown.count == 1 ? title + ", 1 page" : title + ", \(shown.count) pages")
                 .accessibilityAddTraits(.isHeader)
+                if model.showingHidden && shown.isEmpty {
+                    Text("Hidden pages appear here. To hide a page, touch and hold it in All Pages and choose Hide, or change its Visibility in Name and Details.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 20)
+                }
                 LazyVGrid(columns: columns, spacing: 18) {
-                    ForEach(model.items) { item in
+                    ForEach(shown) { item in
                         ProjectCell(item: item, selecting: selecting, picked: picked.contains(item.id),
                                     travelling: model.flight?.id == item.id,
                                     onFrame: { model.cellFrames[item.id] = $0 })
@@ -42,6 +50,11 @@ struct ProjectsView: View {
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.showShare = true }
                                 } label: { Label("Share…", systemImage: "square.and.arrow.up") }
                                 Button { addingToBook = [item.id] } label: { Label("Add to Book…", systemImage: "book.closed") }
+                                if item.hidden {
+                                    Button { model.setHidden([item.id], false) } label: { Label("Unhide", systemImage: "eye") }
+                                } else {
+                                    Button { model.setHidden([item.id], true) } label: { Label("Hide", systemImage: "eye.slash") }
+                                }
                                 Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
                                     Label("Report a Problem…", systemImage: "exclamationmark.bubble")
                                 }
@@ -51,12 +64,13 @@ struct ProjectsView: View {
                             }
                     }
                 }
-                if !selecting {
-                    Text("Touch and hold a page to rename it, share it again or remove it.")
+                if !selecting && !model.showingHidden {
+                    Text("Touch and hold a page to rename it, share it again, hide it or remove it.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
+                    if model.items.contains(where: \.hidden) { HiddenRow() }
                 }
             }
             .padding(.horizontal, 16)
@@ -73,6 +87,13 @@ struct ProjectsView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if model.showingHidden && !selecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { withAnimation { model.closeHidden(lock: false) } } label: {
+                        Label("All Pages", systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button(selecting ? "Done" : "Select") {
                     selecting.toggle()
@@ -91,13 +112,24 @@ struct ProjectsView: View {
             if selecting {
                 HStack(spacing: 10) {
                     Button {
-                        addingToBook = model.items.map(\.id).filter { picked.contains($0) }
+                        addingToBook = model.shownItems.map(\.id).filter { picked.contains($0) }
                     } label: {
                         Text(picked.isEmpty ? "Add to Book" : "Add \(picked.count) to Book")
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 50)
                     }
                     .buttonStyle(.borderedProminent)
+                    Button {
+                        let ids = Array(picked)
+                        picked.removeAll()
+                        model.setHidden(ids, !model.showingHidden)
+                    } label: {
+                        Text(model.showingHidden ? "Unhide" : "Hide")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.gray)
                     Button(role: .destructive) {
                         model.requestRemove(Array(picked))
                     } label: {
@@ -108,16 +140,27 @@ struct ProjectsView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.red)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .disabled(picked.isEmpty)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
-            } else {
+            } else if !model.showingHidden {
                 AddPhotoBar()
             }
         }
         .onChange(of: model.items.count) { _, _ in
             picked = picked.filter { id in model.items.contains { $0.id == id } }
             if model.items.isEmpty { selecting = false }
+        }
+        .onChange(of: model.showingHidden) { _, _ in
+            picked.removeAll()
+            selecting = false
+        }
+        .alert("Page Hidden", isPresented: $model.hideReminder) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(AppModel.hideReminderText)
         }
         .sheet(isPresented: $model.showArtistProfile) { ArtistProfileView() }
         .sheet(item: $detailsFor) { item in
@@ -140,6 +183,29 @@ struct ProjectsView: View {
         }
     }
 
+}
+
+/// The way into the Hidden collection: no pictures and no count until it is unlocked, as in Photos.
+private struct HiddenRow: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Button { model.openHidden() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "eye.slash").font(.title3).frame(width: 28)
+                Text("Hidden").font(.headline)
+                Spacer()
+                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 14)
+        .accessibilityLabel("Hidden pages, locked")
+        .accessibilityHint("Opens with Face ID or your passcode")
+    }
 }
 
 struct ProjectCell: View {

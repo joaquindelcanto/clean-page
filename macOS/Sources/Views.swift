@@ -223,19 +223,50 @@ struct Sidebar: View {
                 }
             }
             Section("Pages") {
-                ForEach(model.items) { item in
+                ForEach(model.visibleItems) { item in
                     PhotoRow(item: item, onRemove: { model.requestRemove(item.id) },
                              onShare: { model.selection = item.id; model.showShare = true })
                         .tag(SidebarPick.page(item.id))
                         .draggable(item.id.uuidString)
                 }
             }
+            // Hidden pages (Dec 29): a locked row until Touch ID or the password opens it
+            if model.items.contains(where: \.hidden) {
+                Section("Hidden") {
+                    if model.hiddenUnlocked {
+                        ForEach(model.items.filter(\.hidden)) { item in
+                            PhotoRow(item: item, onRemove: { model.requestRemove(item.id) },
+                                     onShare: { model.selection = item.id; model.showShare = true })
+                                .tag(SidebarPick.page(item.id))
+                                .draggable(item.id.uuidString)
+                        }
+                        Button { model.lockHidden() } label: { Label("Lock Hidden", systemImage: "lock") }
+                            .buttonStyle(.borderless)
+                    } else {
+                        Button { model.openHidden() } label: {
+                            HStack {
+                                Label("Hidden", systemImage: "eye.slash")
+                                Spacer()
+                                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Opens with Touch ID or your Mac's password")
+                    }
+                }
+            }
+        }
+        .alert("Page Hidden", isPresented: $model.hideReminder) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(AppModel.hideReminderText)
         }
         .onDeleteCommand { model.requestRemoveSelected() }
         .safeAreaInset(edge: .bottom) {
-            if !model.items.isEmpty {
+            if !model.visibleItems.isEmpty {
                 HStack {
-                    Text(verbatim: model.items.count == 1 ? "1 photo" : String(model.items.count) + " photos")
+                    Text(verbatim: model.visibleItems.count == 1 ? "1 photo" : String(model.visibleItems.count) + " photos")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -308,6 +339,7 @@ struct PhotoRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Share / Export…", action: onShare)
+            Button(item.hidden ? "Unhide" : "Hide") { model.setHidden(item.id, !item.hidden) }
             Button("Report a Problem with This Page…") { model.feedbackFor = FeedbackTarget(page: item.id) }
             Button("Remove from List", action: onRemove)
         }
@@ -529,13 +561,13 @@ struct ShareExportSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Share / Export").font(.title2.bold())
-                Text(verbatim: allPages ? "All \(model.items.count) pages" : (model.selectedItem?.name ?? ""))
+                Text(verbatim: allPages ? "All \(model.visibleItems.count) pages" : (model.selectedItem?.name ?? ""))
                     .foregroundStyle(.secondary)
             }
-            if model.items.count > 1 {
+            if model.visibleItems.count > 1 {
                 Picker("", selection: $allPages) {
                     Text("This Page").tag(false)
-                    Text(verbatim: "All \(model.items.count) Pages").tag(true)
+                    Text(verbatim: "All \(model.visibleItems.count) Pages").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -648,7 +680,7 @@ struct ShareExportSheet: View {
     }
 
     private var totalNote: String {
-        if allPages { return "\(model.items.count) pages." }
+        if allPages { return "\(model.visibleItems.count) pages." }
         guard model.shareFiles != nil else { return "Making the pictures…" }
         let files = chosenFiles
         return (files.count == 1 ? "1 file" : "\(files.count) files") + ", "
@@ -1172,6 +1204,13 @@ struct AdjustmentsPanel: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // Visibility (Dec 29, owner's request)
+            Picker("Visibility", selection: Binding(get: { item.hidden }, set: { model.setHidden(item.id, $0) })) {
+                Text("Visible").tag(false)
+                Text("Hidden").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .help("Hidden pages are left out of the Pages list and kept in Hidden, which opens with Touch ID or your Mac's password.")
 
             Text("About the Piece").font(.headline).padding(.top, 6)
             TextField("Date or year made", text: $item.details.dateMade)

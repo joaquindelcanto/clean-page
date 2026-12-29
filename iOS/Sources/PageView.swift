@@ -132,6 +132,11 @@ private struct PhonePage: View {
             Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
                 Label("Report a Problem with This Page…", systemImage: "exclamationmark.bubble")
             }
+            if item.hidden {
+                Button { model.setHidden([item.id], false) } label: { Label("Unhide", systemImage: "eye") }
+            } else {
+                Button { model.setHidden([item.id], true) } label: { Label("Hide", systemImage: "eye.slash") }
+            }
             if model.items.count > 1 {
                 Button { model.applyToAll() } label: { Label("Use These Settings for All Pages", systemImage: "square.on.square") }
             }
@@ -283,7 +288,7 @@ private struct PageStrip: View {
         ScrollViewReader { scroller in
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
-                ForEach(model.items) { item in
+                ForEach(model.shownItems) { item in
                     Group {
                         if item.id == model.selection { PreviewArea() } else { StillPage(item: item) }
                     }

@@ -8,6 +8,7 @@ struct PageDetailsView: View {
     @ObservedObject var item: PhotoItem
     @State private var name = ""
     @State private var details = PageDetails()
+    @State private var hidden = false
 
     var body: some View {
         NavigationStack {
@@ -50,6 +51,18 @@ struct PageDetailsView: View {
                 } footer: {
                     Text("The name, date, media and description are added to the pictures you save and share, so other apps can show them. Notes stay in Clean Page.")
                 }
+                // Visibility (Dec 29, owner's request): can be changed any time after the photo is taken
+                Section {
+                    Picker("Visibility", selection: $hidden) {
+                        Text("Visible").tag(false)
+                        Text("Hidden").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Visibility")
+                } footer: {
+                    Text("Hidden pages are left out of All Pages and kept in Hidden, which opens with Face ID or your passcode.")
+                }
             }
             .navigationTitle("Details")
             .navigationBarTitleDisplayMode(.inline)
@@ -59,7 +72,9 @@ struct PageDetailsView: View {
                     Button("Done") {
                         model.rename(item, to: name)          // an empty name keeps the old one
                         item.details = details
+                        let id = item.id, hide = hidden, changed = hidden != item.hidden
                         dismiss()
+                        if changed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.setHidden([id], hide) } }
                     }
                     .fontWeight(.semibold)
                 }
@@ -67,6 +82,7 @@ struct PageDetailsView: View {
             .onAppear {
                 name = item.name
                 details = item.details
+                hidden = item.hidden
             }
         }
     }

@@ -21,7 +21,7 @@ struct ArrangeBookView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(Array(book.pages.enumerated()), id: \.element) { i, id in
-                        if let item = model.pageItem(id) {
+                        if let item = model.shownItem(id) {
                             ArrangeTile(item: item, number: i + 1, isCover: id == book.coverID)
                                 .opacity(dragging == id ? 0.3 : 1)
                                 .onDrag {
@@ -91,7 +91,7 @@ struct ArrangeBookView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
-                    ForEach(model.items.reversed()) { item in
+                    ForEach(model.items.filter { !$0.hidden || model.hiddenUnlocked }.reversed()) { item in
                         let inBook: Bool = book.pages.contains(item.id)
                         Button {
                             if inBook { takeOut(item.id) } else { put(item.id) }
@@ -371,7 +371,7 @@ struct BookSettingsView: View {
             Text("Cover page").font(.subheadline)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(model.pageItems(of: book)) { item in
+                    ForEach(model.shownPages(of: book)) { item in
                         let on: Bool = item.id == book.coverID
                         Button {
                             model.updateBook(bookID) { $0.coverPage = item.id }

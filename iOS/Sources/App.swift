@@ -32,6 +32,7 @@ enum Theme {
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pickerItem: PhotosPickerItem?
     @State private var importing = false
 
@@ -39,6 +40,7 @@ struct RootView: View {
         Group {
             if sizeClass == .regular { PadRootView() } else { PhoneRootView() }
         }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { model.lockHidden() } }   // hidden pages put away
         .fullScreenCover(isPresented: $model.showCamera, onDismiss: { model.cameraClosed() }) {
             CameraScreen().environmentObject(model)
         }

@@ -33,7 +33,7 @@ struct PadRootView: View {
             }
         }
         .onAppear {
-            if model.selection == nil { model.selection = model.items.first?.id }
+            if model.selection == nil { model.selection = model.items.first { !$0.hidden }?.id }
         }
         // a book opens over everything; turned sideways (the iPad's usual way) it shows two pages at once
         .fullScreenCover(isPresented: Binding(get: { model.openBook != nil }, set: { if !$0 { model.openBook = nil } })) {
@@ -89,19 +89,43 @@ private struct PadSidebar: View {
                 }
             }
             Section("All Pages") {
-                ForEach(model.items) { item in
+                ForEach(model.items.filter { !$0.hidden }) { item in
                     PadRow(item: item)
                         .tag(item.id)
-                        .contextMenu {
-                            Button { detailsFor = item } label: { Label("Name and Details…", systemImage: "pencil") }
-                            Button { addingToBook = [item.id] } label: { Label("Add to Book…", systemImage: "book.closed") }
-                            Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
-                                Label("Report a Problem…", systemImage: "exclamationmark.bubble")
-                            }
-                            Button(role: .destructive) { model.requestRemove([item.id]) } label: { Label("Remove", systemImage: "trash") }
-                        }
+                        .contextMenu { pageMenu(item) }
                 }
             }
+            // Hidden pages (Dec 29): a locked row until Face ID or the passcode opens it
+            if model.items.contains(where: \.hidden) {
+                Section("Hidden") {
+                    if model.hiddenUnlocked {
+                        ForEach(model.items.filter(\.hidden)) { item in
+                            PadRow(item: item)
+                                .tag(item.id)
+                                .contextMenu { pageMenu(item) }
+                        }
+                        Button { model.closeHidden(lock: true) } label: {
+                            Label("Lock Hidden", systemImage: "lock")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    } else {
+                        Button { model.openHidden() } label: {
+                            HStack {
+                                Label("Hidden", systemImage: "eye.slash")
+                                Spacer()
+                                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityLabel("Hidden pages, locked")
+                        .accessibilityHint("Opens with Face ID or your passcode")
+                    }
+                }
+            }
+        }
+        .alert("Page Hidden", isPresented: $model.hideReminder) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(AppModel.hideReminderText)
         }
         .navigationTitle("Pages")
         .toolbar {
@@ -120,6 +144,20 @@ private struct PadSidebar: View {
         .sheet(isPresented: Binding(get: { addingToBook != nil }, set: { if !$0 { addingToBook = nil } })) {
             AddToBookSheet(pageIDs: addingToBook ?? []).environmentObject(model)
         }
+    }
+
+    @ViewBuilder private func pageMenu(_ item: PhotoItem) -> some View {
+        Button { detailsFor = item } label: { Label("Name and Details…", systemImage: "pencil") }
+        Button { addingToBook = [item.id] } label: { Label("Add to Book…", systemImage: "book.closed") }
+        if item.hidden {
+            Button { model.setHidden([item.id], false) } label: { Label("Unhide", systemImage: "eye") }
+        } else {
+            Button { model.setHidden([item.id], true) } label: { Label("Hide", systemImage: "eye.slash") }
+        }
+        Button { model.feedbackFor = FeedbackTarget(page: item.id) } label: {
+            Label("Report a Problem…", systemImage: "exclamationmark.bubble")
+        }
+        Button(role: .destructive) { model.requestRemove([item.id]) } label: { Label("Remove", systemImage: "trash") }
     }
 }
 
@@ -168,7 +206,7 @@ private struct PadBookRow: View {
     }
 
     private var caption: String {
-        let n: Int = model.pageItems(of: book).count
+        let n: Int = model.shownPages(of: book).count
         let pages: String = n == 1 ? "1 page" : String(n) + " pages"
         guard let from = book.from else { return pages }
         return "From " + (from.name.isEmpty ? "someone" : from.name) + " · " + pages
