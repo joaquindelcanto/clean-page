@@ -256,6 +256,7 @@ enum Feedback {
         struct Settings: Encodable {
             var rotation: Int
             var corners: [[Double]]?
+            var foundCorners: [[Double]]?     // where the app found the page by itself, when no corners were placed by hand
             var settings: PhotoSettings
             var photo: String
         }
@@ -267,7 +268,14 @@ enum Feedback {
             size = String(w) + " × " + String(h) + " pixels, orientation " + String(o)
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: photo.path)[.size] as? NSNumber)?.intValue ?? 0
-        let s = Settings(rotation: r.rotation, corners: r.quad.map { $0.map { [Double($0.x), Double($0.y)] } }, settings: r.settings,
+        // Found again here the same way the page view finds it (Dec 29), so a report about the outline shows which
+        // one the app chose: the photo turned as in the app, pixels, origin top left, TL TR BR BL.
+        var found: [[Double]]? = nil
+        if r.quad == nil, let upright = Engine.loadCI(photo, rotation: 0) {
+            let q = Engine.turnQuad(Engine.detectPage(upright), turns: ((r.rotation % 4) + 4) % 4, size: upright.extent.size)
+            found = q.map { [(Double($0.x) * 10).rounded() / 10, (Double($0.y) * 10).rounded() / 10] }
+        }
+        let s = Settings(rotation: r.rotation, corners: r.quad.map { $0.map { [Double($0.x), Double($0.y)] } }, foundCorners: found, settings: r.settings,
                          photo: photo.pathExtension.uppercased() + ", " + String(bytes / 1024) + " KB, " + size
                             + "; the attached original is turned as in the app (rotation quarter turns clockwise from as taken)")
         let e = JSONEncoder()

@@ -612,6 +612,16 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
         for (size_t i = 0; i < N; i++) if (cntM <= 50 || M[i] > 0) { hh[imin(2047, (int)(den[3 * i + c] * 2048.f / 1.5f))]++; tot++; }
         med[c] = hist_quantile(hh, 2048, tot, cntM > 50 ? 0.5f : 0.9f, 1.5f); free(hh);
     }
+    /* Is there bare paper at all? (Dec 29) A painting that covers its whole canvas or board, photographed on a wall
+       or a table, has none: what passed the paper tests above is a few pale strokes of paint, and making those white
+       turned yellow paint white and brown purple (owner's reports). Then the picture is kept as photographed. The
+       sign: almost nothing passed as paper, and what did is far from any paper colour, even paper under warm lamp
+       light (white paper under a tungsten lamp reaches about log r/g 0.6, log b/g -1.0 in the samples). */
+    int painting = 0;
+    if (!keep) {
+        float frac = (float)cntM / N, lr = logf(fmaxf(med[0], 1e-4f) / fmaxf(med[1], 1e-4f)), lb = logf(fmaxf(med[2], 1e-4f) / fmaxf(med[1], 1e-4f));
+        painting = frac < 0.01f || (frac < 0.05f && (fabsf(lr) > 0.65f || lb < -0.9f || lb > 0.5f));
+    }
     /* paper/lighting field: masked blur at four scales, coarse to fine */
     float *bg = (float *)malloc(sizeof(float) * N * 3), *buf = (float *)malloc(sizeof(float) * N * 4);
     const float fr[5] = {0.30f, 0.10f, 0.035f, 0.012f, 0.006f};
@@ -661,6 +671,8 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             float F = bg[i] > 1e-4f ? bg[i] : 1e-4f, t = surf[i % 3];
             if (F > t) { bg[i] = 1.f; f->offset[i] = F - t; } else { bg[i] = t / F; f->offset[i] = 0; }
         }
+    } else if (painting) {
+        for (size_t i = 0; i < N * 3; i++) bg[i] = 1.0f;                     /* as photographed */
     } else for (size_t i = 0; i < N * 3; i++) bg[i] = 1.0f / (bg[i] > 1e-4f ? bg[i] : 1e-4f);
 
     /* cleaned small image (min channel is all we need) */
@@ -747,10 +759,26 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
     if (keep) { out->surfaceR = lin_to_srgb(surf[0]); out->surfaceG = lin_to_srgb(surf[1]); out->surfaceB = lin_to_srgb(surf[2]); }
     else { out->surfaceR = out->surfaceG = out->surfaceB = 1.f; }
 
+    /* What counts as a mark: clearly darker than the paper nearby. Usually that is anything below 0.85; but where
+       light grazes textured paper (often along the bottom of the page) the cleaned paper is still a little grey and
+       its grain's shadows dip below that, and the band was taken for artwork running off the page: left grey and
+       blotchy, and given no margin (reports Dec 26). The paper's level nearby is judged from its plain,
+       near-white parts, so pale coloured strokes don't count towards it. (Dec 29) */
+    float *inkT = (float *)malloc(sizeof(float) * N);
+    {
+        float *lv = (float *)malloc(sizeof(float) * N * 2);
+        for (size_t i = 0; i < N; i++) { float w = cmin[i] > 0.78f && chroma[i] < 0.05f ? 1.f : 0.f; lv[2 * i] = w * cmin[i]; lv[2 * i + 1] = w; }
+        gauss_blur(lv, wr, hr, 2, 0.04f * n);
+        for (size_t i = 0; i < N; i++) {
+            float P = lv[2 * i + 1] > 0.10f ? lv[2 * i] / lv[2 * i + 1] : 1.f;
+            inkT[i] = 0.85f * clampf(P / 0.96f, 0.85f, 1.f);
+        }
+        free(lv);
+    }
     /* artwork: groups of ink */
     size_t TN = (size_t)tw * th; int n2 = imax(tw, th);
     float *ink = (float *)calloc(TN, sizeof(float)), *raw = (float *)malloc(sizeof(float) * TN);
-    for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) raw[(size_t)y * tw + x] = cmin[(size_t)(y + tT) * wr + x + tL] < 0.85f ? 1.f : 0.f;
+    for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) raw[(size_t)y * tw + x] = cmin[(size_t)(y + tT) * wr + x + tL] < inkT[(size_t)(y + tT) * wr + x + tL] ? 1.f : 0.f;
     for (int y = 0; y + 1 < th; y++) for (int x = 0; x + 1 < tw; x++) {       /* 2x2 opening: drop single-pixel specks */
         size_t p = (size_t)y * tw + x;
         if (raw[p] > 0 && raw[p + 1] > 0 && raw[p + tw] > 0 && raw[p + tw + 1] > 0) ink[p] = ink[p + 1] = ink[p + tw] = ink[p + tw + 1] = 1.f;
@@ -784,6 +812,8 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             int tl = x0 <= touch, tr = x1 >= tw - touch, tt = y0 <= touch, tb = y1 >= th - touch;
             if ((tl || tr) && !(tl && tr)) { int depth = tl ? x1 : tw - x0; if (depth <= thin || (depth <= band && ht >= 4 * depth)) j = 1; }
             if (!j && (tt || tb) && !(tt && tb)) { int depth = tt ? y1 : th - y0; if (depth <= thin || (depth <= band && wd >= 4 * depth)) j = 1; }
+            /* a small wedge in a corner (the table or the next page showing where the outline cut the corner) */
+            if (!j && (tl != tr) && (tt != tb) && (tl ? x1 : tw - x0) <= 2 * thin && (tt ? y1 : th - y0) <= 2 * thin) j = 1;
             /* a faint blob hugging the edge (leftover shadow) is junk too; real strokes have a dark core */
             if (!j && dk[i] >= 0.60f) {
                 int nl = x0 <= near, nr = x1 >= tw - near, nt = y0 <= near, nb = y1 >= th - near;
@@ -851,7 +881,7 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             {   /* and not where there are light marks too faint to count as artwork above (light coloured-pencil
                    hatching inside a globe): coloured, or a little darker than paper, in more than a few spots */
                 float *mk = (float *)malloc(sizeof(float) * N);
-                for (size_t i = 0; i < N; i++) mk[i] = chroma[i] > 0.05f || cmin[i] < 0.85f ? 1.f : 0.f;
+                for (size_t i = 0; i < N; i++) mk[i] = chroma[i] > 0.05f || cmin[i] < inkT[i] ? 1.f : 0.f;
                 gauss_blur(mk, wr, hr, 1, 0.012f * n);
                 for (size_t i = 0; i < N; i++) f->bare[i] *= clampf((0.08f - mk[i]) / 0.05f, 0, 1);
                 free(mk);
@@ -895,7 +925,15 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             out->patchX = (float)x0 / wr; out->patchY = (float)y0 / hr; out->patchW = (float)sz / wr; out->patchH = (float)sz / hr;
         }
     }
-    free(junk); free(artg); free(lab); free(raw); free(ink); free(cmin); free(chroma); free(pre); free(M); free(lin);
+    if (painting) {     /* the whole page is the artwork, kept as photographed: nothing trimmed, erased or lifted */
+        out->surface = 2; out->surfaceR = out->surfaceG = out->surfaceB = 1.f;
+        out->trimL = out->trimR = out->trimT = out->trimB = 0;
+        out->hasArt = 1; out->boxX0 = out->boxY0 = 0; out->boxX1 = out->boxY1 = 1;
+        out->bleedL = out->bleedR = out->bleedT = out->bleedB = 1;
+        out->patchW = out->patchH = 0;
+        free(f->erase); f->erase = NULL; free(f->bare); f->bare = NULL;
+    }
+    free(inkT); free(junk); free(artg); free(lab); free(raw); free(ink); free(cmin); free(chroma); free(pre); free(M); free(lin);
     return f;
 }
 void cp_field_free(CPField *f) { if (!f) return; free(f->gain); free(f->erase); free(f->offset); free(f->bare); free(f); }
@@ -1000,7 +1038,7 @@ void cp_render(const CPField *f, const CPAnalysis *a, const uint8_t *rgba, int32
     float linLUT[256]; for (int i = 0; i < 256; i++) linLUT[i] = srgb_to_lin(i / 255.f);
     float *toneLUT = (float *)malloc(sizeof(float) * TONE_N);
     for (int i = 0; i < TONE_N; i++) toneLUT[i] = tone_curve(lin_to_srgb(i * TONE_MAX / (TONE_N - 1)), tone);
-    RCtx r = {f, rgba, w, h, stride, linLUT, toneLUT, tone->saturation, a->surface != 0,
+    RCtx r = {f, rgba, w, h, stride, linLUT, toneLUT, tone->saturation, a->surface == 1,
               {a->surfaceR, a->surfaceG, a->surfaceB}, 1.f - tone->knee1, 1.f - tone->knee0,
               clampf(0.3f + (0.975f - tone->knee0) / 0.12f, 0, 1)};        /* follows the whitening setting */
     if (r.keep) surface_out(a, tone, r.surf);
@@ -1081,6 +1119,7 @@ void cp_color_to_alpha(uint8_t *rgba, int32_t w, int32_t h, int32_t stride, int3
 }
 void cp_surface_to_alpha(const CPAnalysis *a, const CPTone *tone, uint8_t *rgba, int32_t w, int32_t h, int32_t stride) {
     if (!a || !a->surface) { cp_white_to_alpha(rgba, w, h, stride); return; }
+    if (a->surface == 2) return;        /* a painting with no bare surface: nothing to take away */
     float s[3]; surface_out(a, tone, s);
     cp_color_to_alpha(rgba, w, h, stride, (int)lroundf(s[0] * 255), (int)lroundf(s[1] * 255), (int)lroundf(s[2] * 255));
 }

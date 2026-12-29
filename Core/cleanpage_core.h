@@ -26,7 +26,8 @@ typedef struct {
     int32_t hasArt;
     float patchX, patchY, patchW, patchH;   // a square of bare paper used to continue the paper into margins
     float coverL, coverR, coverT, coverB;   // share of each side's length with artwork at the boundary (for tuning)
-    int32_t surface;                        // 0 = white paper (made white); 1 = a dark surface such as a chalkboard, kept in its own colour (Dec 22, 2026)
+    int32_t surface;                        // 0 = white paper (made white); 1 = a dark surface such as a chalkboard, kept in its own colour (Dec 22, 2026);
+                                            // 2 = no bare surface at all (a painting covering its canvas): kept as photographed (Dec 29)
     float surfaceR, surfaceG, surfaceB;     // the bare surface's colour after cleaning (sRGB 0...1): white for paper
 } CPAnalysis;
 
