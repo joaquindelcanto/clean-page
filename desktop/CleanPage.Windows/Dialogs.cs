@@ -141,7 +141,7 @@ public sealed class ShareDialog : Window
         thisPage.Click += (_, _) => { all = false; Update(); };
         allPages.Click += (_, _) => { all = true; Update(); };
         var scope = HStack(6, thisPage, allPages);
-        scope.Visibility = model.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        scope.Visibility = model.VisibleItems.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
 
         void Pref(CheckBox box, Action<bool> set)
         {
@@ -248,7 +248,7 @@ public sealed class ShareDialog : Window
         Size(main, f?.Main); Size(ig, f?.Instagram); Size(png, f?.Png); Size(print, f?.Print); Size(pdf, f?.Pdf); Size(original, f?.Original);
         bool ready = all || f != null;
         making.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
-        if (all) total.Text = $"{model.Items.Count} pages.";
+        if (all) total.Text = $"{model.VisibleItems.Count} pages.";
         else if (f == null) total.Text = "Making the pictures…";
         else
         {
@@ -271,7 +271,7 @@ public sealed class ShareDialog : Window
         inFiles.Text = string.Join("\n", lines);
         folderNote.Text = model.DestinationNote;
         useDefault.Visibility = string.IsNullOrEmpty(p.SaveFolder) ? Visibility.Collapsed : Visibility.Visible;
-        export.IsEnabled = !model.Exporting && (all ? model.Items.Count > 0 : model.SelectedItem != null);
+        export.IsEnabled = !model.Exporting && (all ? model.VisibleItems.Count > 0 : model.SelectedItem != null);
     }
 }
 

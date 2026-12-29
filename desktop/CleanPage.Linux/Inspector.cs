@@ -15,6 +15,8 @@ public sealed class Inspector
 
     readonly Box photoBox;
     readonly Adw.EntryRow nameRow = Adw.EntryRow.New();
+    readonly Adw.ActionRow visibilityRow = Adw.ActionRow.New();
+    readonly ToggleButton visibleButton = ToggleButton.NewWithLabel("Visible"), hiddenButton = ToggleButton.NewWithLabel("Hidden");
     // details: date or year made, media (typed, or picked from media used before), description, notes
     readonly Adw.EntryRow dateRow = Adw.EntryRow.New(), mediaRow = Adw.EntryRow.New(), artistRow = Adw.EntryRow.New();
     readonly MenuButton mediaPick = MenuButton.New();
@@ -46,6 +48,16 @@ public sealed class Inspector
         nameRow.SetTitle("Name for the saved files");
         nameRow.OnChanged += (_, _) => { if (!syncing) Model.Rename(nameRow.GetText()); };
         nameGroup.Add(nameRow);
+        // Visibility (Dec 29, as on the Mac): Hidden pages are kept in Hidden, at the end of the list
+        visibilityRow.SetTitle("Visibility");
+        hiddenButton.SetGroup(visibleButton);
+        visibleButton.OnToggled += (b, _) => { if (!syncing && b.Active && Model.SelectedItem is { } it) Model.SetHidden(it.Id, false); };
+        hiddenButton.OnToggled += (b, _) => { if (!syncing && b.Active && Model.SelectedItem is { } it) Model.SetHidden(it.Id, true); };
+        var visibilityButtons = HBox(0, visibleButton, hiddenButton);
+        visibilityButtons.AddCssClass("linked");
+        visibilityButtons.Valign = Align.Center;
+        visibilityRow.AddSuffix(visibilityButtons);
+        nameGroup.Add(visibilityRow);
 
         // About the piece
         var aboutGroup = Adw.PreferencesGroup.New();
@@ -262,6 +274,9 @@ public sealed class Inspector
             {
                 var s = item.Settings;
                 if (nameRow.GetText() != item.Name) nameRow.SetText(item.Name);
+                visibleButton.Active = !item.Hidden;
+                hiddenButton.Active = item.Hidden;
+                visibilityRow.TooltipText = Model.HiddenHelp;
                 var d = item.Details;
                 if (dateRow.GetText() != d.DateMade) dateRow.SetText(d.DateMade);
                 if (artistRow.GetText() != d.Artist) artistRow.SetText(d.Artist);

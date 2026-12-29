@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 22, 2026 (private feedback repository; report notes and "replied"; Claude's key can set status and add notes; Mac screenshots print crash reports; reports carry three pictures; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
+Last updated: December 29, 2026 (the Windows app targets the Windows SDK for Windows Hello; earlier, Dec 22: private feedback repository; report notes and "replied"; Claude's key can set status and add notes; Mac screenshots print crash reports; reports carry three pictures; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
 
 ---
 
@@ -200,7 +200,7 @@ To add or replace secrets: repository Settings > Secrets and variables > Actions
 | Now and then | Update Sparkle (section 5) and the actions used in the workflows (`actions/checkout`, `actions/upload-artifact`, `actions/setup-node`). | Eventually, GitHub warnings or failing builds. |
 | Now and then (Cloudflare's tool) | `feedback-server.yml` installs Wrangler 4 (`wrangler@4`). When Cloudflare moves to Wrangler 5, change that line and check the workflow still runs. The server's `compatibility_date` (in `server/wrangler.template.toml`) can stay as it is. | Eventually, the deploy step fails; the running server keeps working. |
 | After changing your Apple ID password | New app-specific password (6.3). | Notarization fails. |
-| Before November 2028 | Move the Windows and Ubuntu apps to the next long-term .NET (change `net10.0` in the three `desktop/*/*.csproj` files and `10.0.x` in `desktop.yml` and `release.yml`). .NET 10 gets security fixes until November 2028. | Builds keep working, but without security fixes. |
+| Before November 2028 | Move the Windows and Ubuntu apps to the next long-term .NET (change `net10.0` in the three `desktop/*/*.csproj` files and `10.0.x` in `desktop.yml` and `release.yml`; the Windows app's is `net10.0-windows10.0.22621.0`, where the second number is the Windows SDK it uses for Windows Hello, which can stay). .NET 10 gets security fixes until November 2028. | Builds keep working, but without security fixes. |
 | At least every 90 days while friends are testing | Send a new TestFlight build (section 4a). | Testers can no longer open the app. |
 | Each spring (next: April 2027, Xcode 27 / iOS 27 SDK) | Apple raises the Xcode version needed for App Store Connect uploads. The iOS workflows use the newest non-beta Xcode on GitHub's machine (shown in the "Tools" step). If it is too old, switch `macos-26-intel` to a newer machine label in `ios.yml` and `ios-release.yml`. The upload log warns months ahead ("SDK version issue"). | TestFlight uploads fail. |
 | When GitHub announces it is retiring its Ubuntu 24.04 machines (likely 2027 or 2028) | Change `ubuntu-24.04` in `desktop.yml` and `release.yml` to a newer Ubuntu. | Builds stop starting. |

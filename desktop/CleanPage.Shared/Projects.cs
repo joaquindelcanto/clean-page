@@ -24,6 +24,8 @@ public sealed class ProjectRecord
     public string? SourcePath;                  // where the photo was imported from (only to notice it being added twice)
     public string? OriginalFileName;            // Clean Page's own copy inside the project folder; null in projects
                                                 // from before Dec 17, which pointed at the user's file and are dropped
+    public bool Hidden;                         // in the Hidden collection (Dec 29, as Shared/Projects.swift): left out of
+                                                // the page list until the person proves it's them. A lock, not encryption.
 
     const string DateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
@@ -63,6 +65,7 @@ public sealed class ProjectRecord
         if (Details.About.Length > 0) o["description"] = Details.About;
         if (Details.Notes.Length > 0) o["notes"] = Details.Notes;
         if (Details.Artist.Length > 0) o["artist"] = Details.Artist;
+        if (Hidden) o["hidden"] = true;           // written only when true, as the Apple apps do
         return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -109,6 +112,7 @@ public sealed class ProjectRecord
             r.OriginalFileName = Str(o, "originalFileName");
             r.Details = new PageDetails(Str(o, "dateMade") ?? "", Str(o, "media") ?? "", Str(o, "description") ?? "", Str(o, "notes") ?? "",
                                         Str(o, "artist") ?? "");
+            r.Hidden = Bool(o, "hidden") ?? false;
             return r;
         }
         catch { return null; }

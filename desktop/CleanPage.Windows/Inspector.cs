@@ -26,6 +26,7 @@ public sealed class Inspector
     readonly TextBox artistBox = new() { Padding = new Thickness(8, 5, 8, 6), ToolTip = "Leave empty for your own work. For someone else's piece, their name goes on the pictures instead of yours." };
     readonly TextBox notesBox = new() { Padding = new Thickness(8, 5, 8, 6), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 56, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly ToggleButton center, keep;
+    readonly ToggleButton visibleButton, hiddenButton;
     readonly TextBlock framingNote = Text("", 12, true);
     readonly Slider margin, whitening, contrast, vividness;
     readonly CheckBox[] sides = { new() { Content = "Left" }, new() { Content = "Right" }, new() { Content = "Top" }, new() { Content = "Bottom" } };
@@ -46,7 +47,14 @@ public sealed class Inspector
 
         // Name
         nameBox.TextChanged += (_, _) => { if (!syncing) Model.Rename(nameBox.Text); };
-        var nameCard = Card(VStack(6, Text("Name for the saved files", 12, true), nameBox, nameNote));
+        // Visibility (Dec 29, as on the Mac): Hidden pages are kept in Hidden, at the end of the list
+        var vis = Segmented("Visible", "Hidden");
+        visibleButton = vis.A; hiddenButton = vis.B;
+        visibleButton.Click += (_, _) => { if (!syncing && Model.SelectedItem is { } it) Model.SetHidden(it.Id, false); Update(Change.Item); };
+        hiddenButton.Click += (_, _) => { if (!syncing && Model.SelectedItem is { } it) Model.SetHidden(it.Id, true); Update(Change.Item); };
+        var visibilityRow = VStack(6, Text("Visibility", 12, true), vis.Panel);
+        visibilityRow.Margin = new Thickness(0, 10, 0, 12);
+        var nameCard = Card(VStack(6, Text("Name for the saved files", 12, true), nameBox, nameNote), visibilityRow);
         ((FrameworkElement)((StackPanel)nameCard.Child).Children[0]).Margin = new Thickness(0, 10, 0, 12);
 
         // About the piece
@@ -171,6 +179,9 @@ public sealed class Inspector
             {
                 var s = item.Settings;
                 if (nameBox.Text != item.Name) nameBox.Text = item.Name;
+                visibleButton.IsChecked = !item.Hidden;
+                hiddenButton.IsChecked = item.Hidden;
+                visibleButton.ToolTip = hiddenButton.ToolTip = Model.HiddenHelp;
                 var d = item.Details;
                 if (dateBox.Text != d.DateMade) dateBox.Text = d.DateMade;
                 if ((mediaBox.Text ?? "") != d.Media) mediaBox.Text = d.Media;

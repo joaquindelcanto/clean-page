@@ -23,6 +23,8 @@ public sealed class PhotoItem
     public int Rotation { get => rotation; set { rotation = value; Changed(); } }          // quarter turns clockwise
     public float[]? Quad { get => quad; set { quad = value; Changed(); } }                // null = find the page automatically
     public PhotoSettings Settings { get => settings; set { if (!settings.Equals(value)) { settings = value; Changed(); } } }
+    bool hidden;
+    public bool Hidden { get => hidden; set { if (hidden != value) { hidden = value; Changed(); } } }   // in the Hidden collection (Dec 29)
     public State Status { get; set; } = State.New;
     public bool Missing { get; set; }                         // Clean Page's copy of the photo could not be found
     public PixelBuffer? Thumbnail { get; set; }
@@ -46,14 +48,14 @@ public sealed class PhotoItem
         OriginalFileName = r.OriginalFileName ?? "";
         Path = System.IO.Path.Combine(folder, OriginalFileName);
         SourcePath = r.SourcePath;
-        rotation = r.Rotation; quad = r.Quad; settings = r.Settings;
+        rotation = r.Rotation; quad = r.Quad; settings = r.Settings; hidden = r.Hidden;
         Missing = !File.Exists(Path);
     }
 
     public ProjectRecord Record => new()
     {
         Id = Id, Created = Created, Name = Name, Details = Details, Rotation = Rotation, Quad = Quad, Settings = Settings,
-        SourcePath = SourcePath, OriginalFileName = OriginalFileName,
+        SourcePath = SourcePath, OriginalFileName = OriginalFileName, Hidden = Hidden,
     };
 
     void Changed() => OnChange?.Invoke(this);
@@ -80,6 +82,8 @@ public enum Change
     Storage = 8192,     // photos being copied in, or the room they take, changed
     Naming = 16384,     // a newly imported photo is waiting to be named, or that's done
     Share = 32768,      // the Share / Export window's pictures are ready (or being made)
+    Hidden = 65536,     // the Hidden section opened or locked, or a page was hidden or shown
+    HideReminder = 131072,  // a page was just hidden: remind that the person's own photo file isn't
 }
 
 public enum RemovalKind { One, All }
@@ -94,7 +98,7 @@ public sealed class AppModel
     readonly Action<Action> post;                          // run on the UI thread
     public event Action<Change>? Changed;
 
-    public List<PhotoItem> Items { get; } = new();
+    public List<PhotoItem> Items { get; } = new();          // hidden pages too
     Guid? selection;
     ViewMode viewMode = ViewMode.Cleaned;
     public PixelBuffer? Preview { get; private set; }
@@ -140,6 +144,68 @@ public sealed class AppModel
     void Notify(Change c) => Changed?.Invoke(c);
 
     public PhotoItem? SelectedItem => Items.FirstOrDefault(i => i.Id == selection);
+
+    // MARK: hidden pages (Dec 29, as on the Mac: owner's idea report)
+    // Hidden pages are left out of the page list and kept in a Hidden section at its end, which opens only after the
+    // person proves it's them (Windows Hello or the Windows password; the account password on Ubuntu) and locks again
+    // when the window is minimised (and on Windows when the session locks). A lock, not encryption.
+
+    /// The pages in the page list (not hidden).
+    public List<PhotoItem> VisibleItems => Items.Where(i => !i.Hidden).ToList();
+    public List<PhotoItem> HiddenItems => Items.Where(i => i.Hidden).ToList();
+    /// Everything that can be selected right now: the visible pages, and the hidden ones while Hidden is open.
+    List<PhotoItem> ShownItems => Items.Where(i => !i.Hidden || HiddenUnlocked).ToList();
+    public bool HiddenUnlocked { get; private set; }
+
+    /// Set by each app: asks the person to prove it's them, with `reason` ("see your hidden pages"), and calls back on
+    /// the UI thread with true if it was them. Without one, Hidden opens without asking.
+    public Action<string, Action<bool>>? Authenticate;
+    /// How Hidden opens, for the texts: for example "Windows Hello or your Windows password".
+    public string UnlockMethod = "your password";
+    /// Where the person's own photo files are, for the reminder: for example "File Explorer".
+    public string FileManagerName = "your file manager";
+
+    public string HideReminderTitle => "Page Hidden";
+    public string HideReminderText => $"Hidden pages are kept in Hidden, at the bottom of the list, which opens with {UnlockMethod}. Your own photo file is not hidden: move or delete it in {FileManagerName} too.";
+    public string HiddenHelp => $"Hidden pages are left out of the page list and kept in Hidden, which opens with {UnlockMethod}.";
+
+    bool authenticating;
+
+    public void OpenHidden()
+    {
+        if (HiddenUnlocked || authenticating) return;
+        if (Authenticate is not { } ask) { Unlock(); return; }
+        authenticating = true;
+        ask("see your hidden pages", ok => { authenticating = false; if (ok) Unlock(); });
+    }
+
+    void Unlock()
+    {
+        HiddenUnlocked = true;
+        Notify(Change.Hidden | Change.Items);
+    }
+
+    public void LockHidden()
+    {
+        if (!HiddenUnlocked) return;
+        HiddenUnlocked = false;
+        Notify(Change.Hidden | Change.Items);
+        if (SelectedItem?.Hidden == true) Selection = VisibleItems.FirstOrDefault()?.Id;
+    }
+
+    /// Hides or shows a page. Hiding the selected page while Hidden is locked moves on to the next one.
+    public void SetHidden(Guid id, bool hide)
+    {
+        if (Items.FirstOrDefault(i => i.Id == id) is not { } item || item.Hidden == hide) return;
+        if (hide && !HiddenUnlocked && selection == id)
+        {
+            var list = VisibleItems;
+            int i = list.FindIndex(x => x.Id == id);
+            if (i >= 0) Selection = (i + 1 < list.Count ? list[i + 1] : i > 0 ? list[i - 1] : null)?.Id;
+        }
+        item.Hidden = hide;
+        Notify(Change.Hidden | Change.Items | Change.Item | (hide ? Change.HideReminder : Change.None));
+    }
     public PageSession? Session => session != null && sessionItem == selection && !IsLoading ? session : null;
 
     public Guid? Selection
@@ -201,7 +267,7 @@ public sealed class AppModel
             Items.Add(item);
             LoadThumbnail(item);
         }
-        if (Items.Count > 0) Selection = Items[0].Id;
+        if (VisibleItems.FirstOrDefault() is { } first) Selection = first.Id;
         UpdateStorageUsed();
     }
 
@@ -322,7 +388,8 @@ public sealed class AppModel
     // Removing asks first (the Delete key, the remove button on a row, the menu and Remove All all go through these).
     public void RequestRemove(Guid id) { PendingRemoval = new RemovalRequest(RemovalKind.One, id); Notify(Change.Removal); }
     public void RequestRemoveSelected() { if (selection is Guid id) RequestRemove(id); }
-    public void RequestRemoveAll() { if (Items.Count > 0) { PendingRemoval = new RemovalRequest(RemovalKind.All, Guid.Empty); Notify(Change.Removal); } }
+    // Remove All leaves hidden pages alone
+    public void RequestRemoveAll() { if (VisibleItems.Count > 0) { PendingRemoval = new RemovalRequest(RemovalKind.All, Guid.Empty); Notify(Change.Removal); } }
 
     public void ConfirmRemoval(RemovalRequest? request)
     {
@@ -337,7 +404,7 @@ public sealed class AppModel
     public string RemovalTitle => PendingRemoval switch
     {
         { Kind: RemovalKind.One } r => "Remove “" + (Items.FirstOrDefault(i => i.Id == r.Id)?.Name ?? "this photo") + "”?",
-        { Kind: RemovalKind.All } => Items.Count == 1 ? "Remove 1 photo?" : $"Remove all {Items.Count} photos?",
+        { Kind: RemovalKind.All } => VisibleItems.Count == 1 ? "Remove 1 photo?" : $"Remove all {VisibleItems.Count} photos?",
         _ => "",
     };
 
@@ -352,22 +419,31 @@ public sealed class AppModel
         if (index < 0) return;
         if (pendingSaves.Remove(id, out var cts)) cts.Cancel();
         Items[index].OnChange = null;
+        // the next page in the same list (visible pages, or visible and hidden while Hidden is open)
+        var before = ShownItems;
+        int shownIndex = Math.Max(0, before.FindIndex(i => i.Id == id));
         Items.RemoveAt(index);
         store.Delete(id);
         Notify(Change.Items);
-        if (selection == id) Selection = Items.Count == 0 ? null : Items[Math.Min(index, Items.Count - 1)].Id;
+        if (selection == id)
+        {
+            var list = ShownItems;
+            Selection = list.Count == 0 ? null : list[Math.Min(shownIndex, list.Count - 1)].Id;
+        }
         UpdateStorageUsed();
     }
 
     void RemoveAll()
     {
-        foreach (var item in Items)
+        var going = VisibleItems;                 // hidden pages stay
+        foreach (var item in going)
         {
             if (pendingSaves.Remove(item.Id, out var cts)) cts.Cancel();
             item.OnChange = null;
             store.Delete(item.Id);
         }
-        Items.Clear();
+        var gone = going.Select(i => i.Id).ToHashSet();
+        Items.RemoveAll(i => gone.Contains(i.Id));
         Notify(Change.Items);
         Selection = null;
         UpdateStorageUsed();
@@ -713,7 +789,8 @@ public sealed class AppModel
 
     public void Export(bool all)
     {
-        var targets = all ? Items.ToList() : (SelectedItem is { } sel ? new List<PhotoItem> { sel } : new());
+        var targets = all ? VisibleItems :           // hidden pages only one by one
+                       (SelectedItem is { } sel ? new List<PhotoItem> { sel } : new());
         if (targets.Count == 0 || Exporting) return;
         bool sign = SignShare;
         Exporting = true;
@@ -872,7 +949,7 @@ public sealed class AppModel
             .Where(x => x != null).Select(x => x!).ToList();
     }
 
-    public string ExportAllTitle => $"All {Items.Count} Pages";
+    public string ExportAllTitle => $"All {VisibleItems.Count} Pages";     // hidden pages are left out
 
     /// Where pictures are saved unless the user chose another folder: Pictures/Clean Page.
     public static string DefaultSaveFolder

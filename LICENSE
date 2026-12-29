@@ -32,6 +32,9 @@ This notice does not change those licenses.
   https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE
 - .NET runtime (included in the Windows and Ubuntu apps): MIT License, Copyright (c) .NET Foundation
   and Contributors. https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+- C#/WinRT and the Windows SDK projection (Windows app, for Windows Hello): MIT License, Copyright (c)
+  Microsoft Corporation. https://github.com/microsoft/CsWinRT/blob/master/LICENSE
+- Linux-PAM (Ubuntu app, checks the account password): used from the system, not included.
 - GirCore (Ubuntu app, GTK bindings): MIT License, Copyright (c) the GirCore contributors.
   https://github.com/gircore/gir.core/blob/main/license.txt
 - GTK 4 and libadwaita (Ubuntu app): GNU LGPL 2.1 or later; used from the system, not included.

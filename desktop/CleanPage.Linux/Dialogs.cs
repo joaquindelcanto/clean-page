@@ -184,7 +184,7 @@ public sealed class ShareDialog
         var scope = HBox(0, thisPage, allPages);
         scope.AddCssClass("linked");
         scope.Halign = Align.Center;
-        scope.Visible = model.Items.Count > 1;
+        scope.Visible = model.VisibleItems.Count > 1;
 
         mainRow.SetTitle("Cleaned picture");
         files.SetHeaderSuffix(spinner);
@@ -307,7 +307,7 @@ public sealed class ShareDialog
             bool ready = all || f != null;
             spinner.Visible = !ready;
             spinner.Spinning = !ready;
-            if (all) files.SetDescription($"{model.Items.Count} pages.");
+            if (all) files.SetDescription($"{model.VisibleItems.Count} pages.");
             else if (f == null) files.SetDescription("Making the pictures…");
             else
             {
@@ -340,7 +340,7 @@ public sealed class ShareDialog
             }
             folderRow.SetSubtitle(model.DestinationNote);
             useDefault.Visible = !string.IsNullOrEmpty(p.SaveFolder);
-            export.Sensitive = !model.Exporting && (all ? model.Items.Count > 0 : model.SelectedItem != null);
+            export.Sensitive = !model.Exporting && (all ? model.VisibleItems.Count > 0 : model.SelectedItem != null);
         }
         finally { syncing = false; }
     }

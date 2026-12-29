@@ -37,12 +37,17 @@ public sealed class MainWindow : Window
     readonly Button rotateButton;
     readonly Dictionary<Guid, ListBoxItem> rows = new();
     bool updatingList;
+    Button removeAllButton = null!;
 
     public MainWindow()
     {
         Model = new AppModel(new WindowsCodec(), a => Dispatcher.BeginInvoke(a));
         canvas = new ImageCanvas(Model);
         inspector = new Inspector(this);
+        // Hidden pages open with Windows Hello or the Windows password (Unlock.cs)
+        Model.UnlockMethod = "Windows Hello or your Windows password";
+        Model.FileManagerName = "File Explorer";
+        Model.Authenticate = (reason, done) => Unlock.Ask(this, reason, done);
         Title = "Clean Page";
         // Fit smaller screens (and scaled-up displays) instead of opening partly off screen.
         var screen = SystemParameters.WorkArea;
@@ -71,7 +76,7 @@ public sealed class MainWindow : Window
         };
         list.KeyDown += (_, e) => { if (e.Key == Key.Delete || e.Key == Key.Back) { Model.RequestRemoveSelected(); e.Handled = true; } };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
-        var removeAll = Btn("Remove All", () => Model.RequestRemoveAll(), tooltip: "Clear the list. Your photo files are not deleted.");
+        var removeAll = removeAllButton = Btn("Remove All", () => Model.RequestRemoveAll(), tooltip: "Clear the list. Your photo files are not deleted.");
         var listFooter = new DockPanel { Margin = new Thickness(16, 6, 12, 10) };
         DockPanel.SetDock(removeAll, Dock.Right);
         listFooter.Children.Add(removeAll);
@@ -192,6 +197,16 @@ public sealed class MainWindow : Window
         Activated += (_, _) => { foreach (var u in artistDots) u(); };
         Model.Changed += OnModelChanged;
         Closing += (_, _) => Model.Shutdown();
+        // Hidden locks again when the window is minimised, the session locks or switches, or the computer sleeps
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) Model.LockHidden(); };
+        Microsoft.Win32.SessionSwitchEventHandler sessionSwitch = (_, _) => Dispatcher.BeginInvoke(Model.LockHidden);
+        Microsoft.Win32.PowerModeChangedEventHandler power = (_, e) =>
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Suspend) Dispatcher.BeginInvoke(Model.LockHidden);
+        };
+        Microsoft.Win32.SystemEvents.SessionSwitch += sessionSwitch;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += power;
+        Closed += (_, _) => { Microsoft.Win32.SystemEvents.SessionSwitch -= sessionSwitch; Microsoft.Win32.SystemEvents.PowerModeChanged -= power; };
         RebuildList();
         OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
         Loaded += (_, _) => Model.CheckForUpdates(Program.Version, "windows");
@@ -299,6 +314,7 @@ public sealed class MainWindow : Window
         if ((c & (Change.Rows | Change.Item)) != 0) UpdateRows();
         if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
         if ((c & Change.Removal) != 0 && Model.PendingRemoval != null) ConfirmRemoval();
+        if ((c & Change.HideReminder) != 0) Dispatcher.BeginInvoke(() => Tell(Model.HideReminderTitle, Model.HideReminderText));
         if ((c & Change.Update) != 0) UpdateBanner();
         if ((c & Change.Naming) != 0 && Model.Naming != null && !namingShown)
         {
@@ -332,14 +348,47 @@ public sealed class MainWindow : Window
         updatingList = true;
         list.Items.Clear();
         rows.Clear();
-        foreach (var item in Model.Items)
+        void AddPage(PhotoItem item)
         {
             var li = new ListBoxItem { Tag = item.Id, Content = BuildRow(item), Padding = new Thickness(8, 4, 8, 4) };
             rows[item.Id] = li;
             list.Items.Add(li);
         }
-        countText.Text = Model.Items.Count == 1 ? "1 photo" : $"{Model.Items.Count} photos";
+        var visible = Model.VisibleItems;
+        foreach (var item in visible) AddPage(item);
+        // Hidden pages (Dec 29): a section at the end, locked until Windows Hello or the password opens it
+        var hidden = Model.HiddenItems;
+        if (hidden.Count > 0)
+        {
+            var heading = Text("Hidden", 13, true, FontWeights.SemiBold);
+            list.Items.Add(new ListBoxItem { Content = heading, Focusable = false, IsHitTestVisible = false, Padding = new Thickness(8, 16, 8, 4) });
+            if (Model.HiddenUnlocked)
+            {
+                foreach (var item in hidden) AddPage(item);
+                list.Items.Add(ActionRow(Glyph.Lock, "Lock Hidden", null, "Hide these pages again", Model.LockHidden));
+            }
+            else list.Items.Add(ActionRow(Glyph.Hide, "Hidden", Glyph.Lock, "Opens with " + Model.UnlockMethod, Model.OpenHidden));
+        }
+        countText.Text = visible.Count == 1 ? "1 photo" : $"{visible.Count} photos";
+        removeAllButton.IsEnabled = visible.Count > 0;
         updatingList = false;
+    }
+
+    /// A row in the list that does something when clicked, rather than showing a page. Not selectable, and skipped by
+    /// the arrow keys, so moving through the pages never asks for the password by itself.
+    static ListBoxItem ActionRow(string glyph, string title, string? trailingGlyph, string tooltip, Action run)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Place(g, new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) }, 0);
+        Place(g, Text(title, 14), 1);
+        if (trailingGlyph != null)
+            Place(g, new TextBlock { Text = trailingGlyph, FontFamily = IconFont, FontSize = 12, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center }, 2);
+        var li = new ListBoxItem { Content = g, Focusable = false, ToolTip = tooltip, Padding = new Thickness(8, 10, 8, 10), Cursor = Cursors.Hand };
+        li.MouseLeftButtonUp += (_, e) => { e.Handled = true; run(); };
+        return li;
     }
 
     FrameworkElement BuildRow(PhotoItem item)
@@ -389,6 +438,9 @@ public sealed class MainWindow : Window
         var share = new MenuItem { Header = "Share / Export…" };
         share.Click += (_, _) => { Model.Selection = item.Id; ShowShare(); };
         menu.Items.Add(share);
+        var hide = new MenuItem { Header = item.Hidden ? "Unhide" : "Hide" };
+        hide.Click += (_, _) => Model.SetHidden(item.Id, !item.Hidden);
+        menu.Items.Add(hide);
         var mi = new MenuItem { Header = "Remove from List" };
         mi.Click += (_, _) => Model.RequestRemove(item.Id);
         menu.Items.Add(mi);
@@ -462,8 +514,11 @@ public sealed class MainWindow : Window
         if (ok) Model.ConfirmRemoval(request); else Model.CancelRemoval();
     }
 
+    /// A small message window with an OK button.
+    public void Tell(string title, string message) => Ask(title, message, "OK", null);
+
     /// A small question window in the Windows 11 style. Returns true for the first button.
-    public bool Ask(string title, string message, string yes, string no)
+    public bool Ask(string title, string message, string yes, string? no)
     {
         var dlg = new Window
         {
@@ -472,11 +527,17 @@ public sealed class MainWindow : Window
         };
         bool result = false;
         var yesButton = Btn(yes, () => { result = true; dlg.Close(); }, accent: true);
-        var noButton = Btn(no, () => dlg.Close());
-        yesButton.MinWidth = 120; noButton.MinWidth = 120;
-        noButton.IsCancel = true;
-        noButton.IsDefault = true;
-        var buttons = HStack(8, yesButton, noButton);
+        yesButton.MinWidth = 120;
+        var buttons = HStack(8, yesButton);
+        if (no != null)
+        {
+            var noButton = Btn(no, () => dlg.Close());
+            noButton.MinWidth = 120;
+            noButton.IsCancel = true;
+            noButton.IsDefault = true;
+            buttons.Children.Add(noButton);
+        }
+        else { yesButton.IsDefault = true; yesButton.IsCancel = true; }
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         var content = VStack(12, Text(title, 20, false, FontWeights.SemiBold), Text(message, 14), buttons);
         content.Margin = new Thickness(24);

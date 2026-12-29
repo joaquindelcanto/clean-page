@@ -130,6 +130,8 @@ public sealed class MainWindow
     readonly List<System.Action> artistDots = new();      // each artist profile button's reminder dot
     bool namingShown;
     bool updatingList;
+    ListBoxRow? hiddenRow, lockRow;
+    Button removeAllButton = null!;
 
     public MainWindow(Adw.Application app)
     {
@@ -138,6 +140,10 @@ public sealed class MainWindow
         Model = new AppModel(new LinuxCodec(), action => { if (sync != null) sync.Post(_ => action(), null); else action(); });
         imageView = new ImageView(Model);
         inspector = new Inspector(this);
+        // Hidden pages open with the account password (Unlock.cs)
+        Model.UnlockMethod = "your account password";
+        Model.FileManagerName = "Files";
+        Model.Authenticate = (reason, done) => UnlockDialog.Ask(Window!, reason, done);
 
         Window = Adw.ApplicationWindow.New(app);
         Window.SetTitle("Clean Page");
@@ -161,6 +167,8 @@ public sealed class MainWindow
 
         Model.Changed += OnModelChanged;
         Window.OnCloseRequest += (_, _) => { Model.Shutdown(); return false; };
+        // Hidden locks again when the window is minimised (GTK calls that "suspended")
+        Window.OnNotify += (_, a) => { if (a.Pspec.GetName() == "suspended" && Window.Suspended) Model.LockHidden(); };
         RebuildList();
         OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
         Model.CheckForUpdates(Program.Version, "linux");
@@ -183,6 +191,12 @@ public sealed class MainWindow
             var id = rows.FirstOrDefault(kv => kv.Value == a.Row).Key;
             if (id != Guid.Empty) Model.Selection = id;
         };
+        // the Hidden section's rows: "Hidden" (locked) opens it, "Lock Hidden" closes it
+        list.OnRowActivated += (_, a) =>
+        {
+            if (a.Row == hiddenRow) Model.OpenHidden();
+            else if (a.Row == lockRow) Model.LockHidden();
+        };
         var keys = EventControllerKey.New();
         keys.OnKeyPressed += (_, a) =>
         {
@@ -195,7 +209,7 @@ public sealed class MainWindow
         scroller.SetChild(list);
         scroller.Vexpand = true;
 
-        var removeAll = Btn("Remove All", () => Model.RequestRemoveAll(), "flat");
+        var removeAll = removeAllButton = Btn("Remove All", () => Model.RequestRemoveAll(), "flat");
         removeAll.TooltipText = "Clear the list. Your photo files are not deleted.";
         countLabel.Hexpand = true;
         var bottom = HBox(6, countLabel, removeAll);
@@ -476,6 +490,7 @@ public sealed class MainWindow
         if ((c & (Change.Rows | Change.Item)) != 0) UpdateRows();
         if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
         if ((c & Change.Removal) != 0 && Model.PendingRemoval != null) ConfirmRemoval();
+        if ((c & Change.HideReminder) != 0) ShowHideReminder();
         if ((c & Change.Update) != 0) UpdateBanner();
         if ((c & Change.Naming) != 0 && Model.Naming != null && !namingShown)
         {
@@ -505,15 +520,71 @@ public sealed class MainWindow
         updatingList = true;
         list.RemoveAll();
         rows.Clear();
-        foreach (var item in Model.Items)
+        hiddenRow = lockRow = null;
+        void AddPage(PhotoItem item)
         {
             var row = ListBoxRow.New();
             row.SetChild(BuildRow(item));
             rows[item.Id] = row;
             list.Append(row);
         }
-        countLabel.SetText(Model.Items.Count == 1 ? "1 photo" : $"{Model.Items.Count} photos");
+        var visible = Model.VisibleItems;
+        foreach (var item in visible) AddPage(item);
+        // Hidden pages (Dec 29): a section at the end, locked until the account password opens it
+        var hidden = Model.HiddenItems;
+        if (hidden.Count > 0)
+        {
+            var heading = Ui.Text("Hidden", "heading", "dim-label");
+            heading.MarginTop = 14; heading.MarginStart = 6; heading.MarginBottom = 2;
+            var headingRow = ListBoxRow.New();
+            headingRow.SetChild(heading);
+            headingRow.SetSelectable(false);
+            headingRow.SetActivatable(false);
+            list.Append(headingRow);
+            if (Model.HiddenUnlocked)
+            {
+                foreach (var item in hidden) AddPage(item);
+                lockRow = ActionRow("changes-prevent-symbolic", "Lock Hidden", null, "Hide these pages again");
+                list.Append(lockRow);
+            }
+            else
+            {
+                hiddenRow = ActionRow("view-conceal-symbolic", "Hidden", "changes-prevent-symbolic", "Opens with " + Model.UnlockMethod);
+                list.Append(hiddenRow);
+            }
+        }
+        countLabel.SetText(visible.Count == 1 ? "1 photo" : $"{visible.Count} photos");
+        removeAllButton.Sensitive = visible.Count > 0;
         updatingList = false;
+    }
+
+    /// A row in the list that does something when clicked, rather than showing a page.
+    static ListBoxRow ActionRow(string icon, string title, string? trailingIcon, string tooltip)
+    {
+        var image = Image.NewFromIconName(icon);
+        var label = Ui.Text(title);
+        label.Hexpand = true;
+        var box = HBox(10, image, label);
+        if (trailingIcon != null)
+        {
+            var t = Image.NewFromIconName(trailingIcon);
+            t.AddCssClass("dim-label");
+            box.Append(t);
+        }
+        box.MarginTop = 8; box.MarginBottom = 8; box.MarginStart = 6; box.MarginEnd = 6;
+        var row = ListBoxRow.New();
+        row.SetChild(box);
+        row.SetSelectable(false);
+        row.SetActivatable(true);
+        row.TooltipText = tooltip;
+        return row;
+    }
+
+    void ShowHideReminder()
+    {
+        var dialog = Adw.AlertDialog.New(Model.HideReminderTitle, Model.HideReminderText);
+        dialog.AddResponse("ok", "OK");
+        dialog.Present(Window);
     }
 
     Widget BuildRow(PhotoItem item)
@@ -553,6 +624,7 @@ public sealed class MainWindow
         // right-click menu
         var menuModel = Gio.Menu.New();
         menuModel.Append("Share / Export…", "row.share");
+        menuModel.Append(item.Hidden ? "Unhide" : "Hide", "row.hide");
         menuModel.Append("Remove from List", "row.remove");
         var popover = PopoverMenu.NewFromModel(menuModel);
         popover.SetParent(box);
@@ -564,6 +636,9 @@ public sealed class MainWindow
         var shareAction = Gio.SimpleAction.New("share", null);
         shareAction.OnActivate += (_, _) => { Model.Selection = item.Id; ShowShare(); };
         group.AddAction(shareAction);
+        var hideAction = Gio.SimpleAction.New("hide", null);
+        hideAction.OnActivate += (_, _) => Model.SetHidden(item.Id, !item.Hidden);
+        group.AddAction(hideAction);
         box.InsertActionGroup("row", group);
         var right = GestureClick.New();
         right.Button = 3;
