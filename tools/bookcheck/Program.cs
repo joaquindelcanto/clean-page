@@ -5,10 +5,15 @@
 //                                                       and writes csharp-*.cleanbook
 //   python3 swift_rules.py read <dir>/csharp-*.cleanbook   reads those back by the Swift rules
 //
+//   dotnet run --project tools/bookcheck -- model <dir>  the book rules in the shared model on two pretend
+//                                                       computers (ModelCheck.cs)
+//
 // Exit code 0 when everything matches. Made-up content only.
 using System.Globalization;
 using System.Text.Json.Nodes;
 using CleanPage;
+
+if (args.Length > 1 && args[0] == "model") return ModelCheck.Run(args[1]);     // the book rules on pretend computers
 
 string dir = args.Length > 0 ? args[0] : ".";
 int problems = 0;

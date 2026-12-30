@@ -6,6 +6,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <!-- The C engine, as the Ubuntu app builds it. -->
+  <Target Name="BuildEngine" BeforeTargets="BeforeBuild" Inputs="../../Core/cleanpage_core.c;../../Core/cleanpage_core.h" Outputs="$(BaseIntermediateOutputPath)libcleanpage.so">
+    <Exec Command="gcc -O2 -fPIC -shared -o &quot;$(BaseIntermediateOutputPath)libcleanpage.so&quot; ../../Core/cleanpage_core.c -lm" />
+  </Target>
+  <ItemGroup>
+    <None Include="$(BaseIntermediateOutputPath)libcleanpage.so" Link="libcleanpage.so" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../desktop/CleanPage.Shared/CleanPage.Shared.csproj" />
   </ItemGroup>

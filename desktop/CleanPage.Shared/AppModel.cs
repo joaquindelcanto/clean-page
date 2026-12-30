@@ -42,15 +42,30 @@ public sealed class PhotoItem
         name = Names.BaseName(source);
     }
 
-    /// Reopens a saved project.
-    public PhotoItem(ProjectRecord r, string folder)
+    /// Reopens a saved project, or (with `received`) a finished picture that came in someone's book: kept in its own
+    /// folder (ReceivedStore), shown as it is, never in the page list.
+    public PhotoItem(ProjectRecord r, string folder, ReceivedStore.Info? received = null)
     {
+        ReceivedInfo = received;
         Id = r.Id; Created = r.Created; name = r.Name; details = r.Details;
         OriginalFileName = r.OriginalFileName ?? "";
         Path = System.IO.Path.Combine(folder, OriginalFileName);
         SourcePath = r.SourcePath;
         rotation = r.Rotation; quad = r.Quad; quadFile = r.QuadFile; settings = r.Settings; hidden = r.Hidden;
         Missing = !File.Exists(Path);
+    }
+
+    /// Set for a finished picture from someone's book (Books.cs, BookLibrary.cs).
+    public ReceivedStore.Info? ReceivedInfo { get; }
+    public bool IsReceived => ReceivedInfo != null;
+
+    /// Takes another device's edits of this page (a book that arrived), corners exactly as they came.
+    internal void TakeEdits(ProjectRecord r)
+    {
+        Name = r.Name; Details = r.Details; Rotation = r.Rotation;
+        quadFile = r.QuadFile;
+        Quad = r.Quad;
+        Settings = r.Settings;
     }
 
     public ProjectRecord Record => new()
@@ -85,6 +100,9 @@ public enum Change
     Share = 32768,      // the Share / Export window's pictures are ready (or being made)
     Hidden = 65536,     // the Hidden section opened or locked, or a page was hidden or shown
     HideReminder = 131072,  // a page was just hidden: remind that the person's own photo file isn't
+    Books = 262144,         // books added, removed or changed, or received pictures arrived
+    BookAlert = 524288,     // a question or result about a book file, or "Making the book file…" started or ended
+    BookFile = 1048576,     // a book file is ready to share or save
 }
 
 public enum RemovalKind { One, All }
@@ -93,7 +111,7 @@ public readonly record struct RemovalRequest(RemovalKind Kind, Guid Id);
 /// The app's state and everything it does, shared by the Windows and Linux screens. Mirrors AppModel in
 /// macOS/Sources/Model.swift. All members are used on the UI thread; heavy work runs on one background thread
 /// and comes back through `post`.
-public sealed class AppModel
+public sealed partial class AppModel
 {
     public IImageCodec Codec { get; }
     readonly Action<Action> post;                          // run on the UI thread
@@ -129,10 +147,16 @@ public sealed class AppModel
         Codec = codec;
         this.post = post;
         this.store = store ?? ProjectStore.Shared;
+        // books, received pictures and this library's ID live beside the Projects folder, as on the Apple apps
+        string data = System.IO.Path.GetDirectoryName(this.store.Root) ?? ProjectStore.DataRoot;
+        bookStore = new BookStore(System.IO.Path.Combine(data, "Books.json"));
+        receivedStore = new ReceivedStore(System.IO.Path.Combine(data, "Received"));
+        Library.Folder = data;
         Prefs = Preferences.Load();
         StartThread(work, "Clean Page work");
         StartThread(thumbs, "Clean Page thumbnails");
         LoadSavedProjects();
+        LoadBooks();
     }
 
     static void StartThread(BlockingCollection<Action> q, string name)
@@ -227,6 +251,7 @@ public sealed class AppModel
         foreach (var item in Items.ToList())
             if (pendingSaves.Remove(item.Id, out var cts)) { cts.Cancel(); store.Save(item.Record); }
         store.Flush();
+        bookStore.Flush();
     }
 
     // MARK: saving preferences
@@ -409,9 +434,21 @@ public sealed class AppModel
         _ => "",
     };
 
-    public string RemovalMessage => PendingRemoval is { Kind: RemovalKind.All }
-        ? "Clean Page's copies of the photos, with their corners and settings, will be deleted. Your own photo files and anything you've already saved are not affected."
-        : "Clean Page's copy of the photo, with its corners and settings, will be deleted. Your own photo file and anything you've already saved are not affected.";
+    public string RemovalMessage
+    {
+        get
+        {
+            if (PendingRemoval is { Kind: RemovalKind.All })
+                return "Clean Page's copies of the photos, with their corners and settings, will be deleted. Your own photo files and anything you've already saved are not affected.";
+            string text = "Clean Page's copy of the photo, with its corners and settings, will be deleted. Your own photo file and anything you've already saved are not affected.";
+            if (PendingRemoval is { Kind: RemovalKind.One } r)
+            {
+                var holding = Books.Where(b => !b.IsShared && b.Pages.Contains(r.Id)).Select(b => "“" + (b.Title.Length == 0 ? "Untitled" : b.Title) + "”").ToList();
+                if (holding.Count > 0) text += " It will also be taken out of " + string.Join(", ", holding) + ".";
+            }
+            return text;
+        }
+    }
 
     /// Take a photo off the list and delete its project, with Clean Page's copy. The user's own file is not touched.
     void Remove(Guid id)
@@ -425,6 +462,7 @@ public sealed class AppModel
         int shownIndex = Math.Max(0, before.FindIndex(i => i.Id == id));
         Items.RemoveAt(index);
         store.Delete(id);
+        TakeOutOfBooks(new HashSet<Guid> { id });
         Notify(Change.Items);
         if (selection == id)
         {
@@ -445,6 +483,7 @@ public sealed class AppModel
         }
         var gone = going.Select(i => i.Id).ToHashSet();
         Items.RemoveAll(i => gone.Contains(i.Id));
+        TakeOutOfBooks(gone);
         Notify(Change.Items);
         Selection = null;
         UpdateStorageUsed();

@@ -155,7 +155,9 @@ def read(path: str) -> int:
         data = raw[start + p["offset"]:start + p["offset"] + p["length"]]
         if len(data) != p["length"]: problems.append("page file cut short")
         fp = fingerprint(r, len(data))
-        if fp != p["fingerprint"]:
+        # a book for someone else carries each page's fingerprint from the original (BookLibrary.makeBookFile),
+        # and so does a finished picture passed on, so only your own photos are checked
+        if not m["forOthers"] and p["kind"] == "original" and fp != p["fingerprint"]:
             problems.append("fingerprint differs for %s: Swift rules %s, file %s (settings %s)" % (r.get("name"), fp, p["fingerprint"], settings_json(r["settings"])))
         prints[p["id"]] = p["fingerprint"]
     v = version(b, prints)

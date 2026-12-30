@@ -191,8 +191,15 @@ public sealed class BookStore
 /// in UserDefaults there; here in library.json in the data folder).
 public static class Library
 {
-    static string FilePath => Path.Combine(ProjectStore.DataRoot, "library.json");
+    static string folder = ProjectStore.DataRoot;
+    /// The data folder (set by AppModel, beside its Projects folder). Changing it reads that folder's library.json.
+    public static string Folder
+    {
+        get { lock (gate) return folder; }
+        set { lock (gate) { if (folder != value) { folder = value; id = null; mine = null; } } }
+    }
     static readonly object gate = new();
+    static string FilePath => Path.Combine(folder, "library.json");
     static Guid? id;
     static HashSet<Guid>? mine;
 
@@ -222,7 +229,7 @@ public static class Library
         };
         try
         {
-            Directory.CreateDirectory(ProjectStore.DataRoot);
+            Directory.CreateDirectory(folder);
             File.WriteAllText(FilePath, o.ToJsonString(Json.Pretty));
         }
         catch { }
