@@ -20,6 +20,8 @@ public sealed class ProjectRecord
     public PageDetails Details = new();         // date or year made, media, description, notes (Dec 17)
     public int Rotation;                        // quarter turns clockwise
     public float[]? Quad;                       // page corners placed by hand (TL,TR,BR,BL x,y); null = find automatically
+    public double[]? QuadFile;                  // the corners exactly as read from the file (the Apple apps keep doubles);
+                                                // written back and fingerprinted while they still match Quad (books, Dec 30)
     public PhotoSettings Settings = new();
     public string? SourcePath;                  // where the photo was imported from (only to notice it being added twice)
     public string? OriginalFileName;            // Clean Page's own copy inside the project folder; null in projects
@@ -29,7 +31,21 @@ public sealed class ProjectRecord
 
     const string DateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
-    public string ToJson()
+    public string ToJson() => ToJsonObject().ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+
+    /// The corners as doubles, as the Apple apps would read them from this record's file: the values read from the
+    /// file while they still match, otherwise each float as it is written (its shortest form).
+    public double[]? QuadValues
+    {
+        get
+        {
+            if (Quad is not { Length: 8 } q) return null;
+            if (QuadFile is { Length: 8 } f && Enumerable.Range(0, 8).All(i => (float)f[i] == q[i])) return (double[])f.Clone();
+            return q.Select(v => double.Parse(v.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)).ToArray();
+        }
+    }
+
+    public JsonObject ToJsonObject()
     {
         var s = Settings;
         var settings = new JsonObject
@@ -51,7 +67,7 @@ public sealed class ProjectRecord
             ["rotation"] = Rotation,
             ["settings"] = settings,
         };
-        if (Quad is { Length: 8 } q)
+        if (QuadValues is { } q)
         {
             var arr = new JsonArray();
             for (int i = 0; i < 4; i++) arr.Add(new JsonArray(q[2 * i], q[2 * i + 1]));     // the Mac writes points as [x, y]
@@ -66,15 +82,20 @@ public sealed class ProjectRecord
         if (Details.Notes.Length > 0) o["notes"] = Details.Notes;
         if (Details.Artist.Length > 0) o["artist"] = Details.Artist;
         if (Hidden) o["hidden"] = true;           // written only when true, as the Apple apps do
-        return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        return o;
     }
 
     /// Every field falls back to its default, so older or newer project files always open.
     public static ProjectRecord? FromJson(string json)
     {
+        try { return JsonNode.Parse(json) is JsonObject o ? FromJson(o) : null; }
+        catch { return null; }
+    }
+
+    public static ProjectRecord? FromJson(JsonObject o)
+    {
         try
         {
-            if (JsonNode.Parse(json) is not JsonObject o) return null;
             if (!Guid.TryParse(Str(o, "id"), out var id)) return null;
             var r = new ProjectRecord { Id = id };
             r.Created = Date(o, "created") ?? DateTime.UtcNow;
@@ -83,14 +104,14 @@ public sealed class ProjectRecord
             r.Rotation = (int)(Num(o, "rotation") ?? 0);
             if (o["quad"] is JsonArray qa && qa.Count == 4)
             {
-                var q = new float[8];
+                var q = new double[8];
                 bool ok = true;
                 for (int i = 0; i < 4; i++)
                 {
-                    if (qa[i] is JsonArray p && p.Count == 2) { q[2 * i] = (float)p[0]!.GetValue<double>(); q[2 * i + 1] = (float)p[1]!.GetValue<double>(); }
+                    if (qa[i] is JsonArray p && p.Count == 2) { q[2 * i] = p[0]!.GetValue<double>(); q[2 * i + 1] = p[1]!.GetValue<double>(); }
                     else ok = false;
                 }
-                if (ok) r.Quad = q;
+                if (ok) { r.QuadFile = q; r.Quad = q.Select(v => (float)v).ToArray(); }
             }
             if (o["settings"] is JsonObject s)
             {

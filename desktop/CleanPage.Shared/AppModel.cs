@@ -15,6 +15,7 @@ public sealed class PhotoItem
     string name;
     int rotation;
     float[]? quad;
+    double[]? quadFile;                        // the corners exactly as read from the project file (see ProjectRecord.QuadFile)
     PhotoSettings settings = new();
 
     public string Name { get => name; set { if (name != value) { name = value; Changed(); } } }
@@ -48,13 +49,13 @@ public sealed class PhotoItem
         OriginalFileName = r.OriginalFileName ?? "";
         Path = System.IO.Path.Combine(folder, OriginalFileName);
         SourcePath = r.SourcePath;
-        rotation = r.Rotation; quad = r.Quad; settings = r.Settings; hidden = r.Hidden;
+        rotation = r.Rotation; quad = r.Quad; quadFile = r.QuadFile; settings = r.Settings; hidden = r.Hidden;
         Missing = !File.Exists(Path);
     }
 
     public ProjectRecord Record => new()
     {
-        Id = Id, Created = Created, Name = Name, Details = Details, Rotation = Rotation, Quad = Quad, Settings = Settings,
+        Id = Id, Created = Created, Name = Name, Details = Details, Rotation = Rotation, Quad = Quad, QuadFile = quadFile, Settings = Settings,
         SourcePath = SourcePath, OriginalFileName = OriginalFileName, Hidden = Hidden,
     };
 
