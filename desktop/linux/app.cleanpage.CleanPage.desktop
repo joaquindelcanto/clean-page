@@ -8,5 +8,5 @@ Icon=app.cleanpage.CleanPage
 Terminal=false
 Categories=Graphics;Photography;
 Keywords=drawing;artwork;scan;photo;crop;straighten;white;
-MimeType=image/jpeg;image/png;image/heif;image/heic;image/webp;image/tiff;
+MimeType=image/jpeg;image/png;image/heif;image/heic;image/webp;image/tiff;application/x-cleanpage-book;
 StartupNotify=true

@@ -103,6 +103,8 @@ public enum Change
     Books = 262144,         // books added, removed or changed, or received pictures arrived
     BookAlert = 524288,     // a question or result about a book file, or "Making the book file…" started or ended
     BookFile = 1048576,     // a book file is ready to share or save
+    OpenBook = 2097152,     // a book was opened in the main area, or closed
+    BookPicture = 4194304,  // a picture for a book's leaf is ready
 }
 
 public enum RemovalKind { One, All }
@@ -155,6 +157,8 @@ public sealed partial class AppModel
         Prefs = Preferences.Load();
         StartThread(work, "Clean Page work");
         StartThread(thumbs, "Clean Page thumbnails");
+        BookPictures = new BookPictures(codec, post);
+        BookPictures.Arrived += () => Notify(Change.BookPicture);
         LoadSavedProjects();
         LoadBooks();
     }

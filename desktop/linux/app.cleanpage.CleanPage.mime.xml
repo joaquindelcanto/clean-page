@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Clean Page book files (.cleanbook): the same type as on the Mac (macOS/Info.plist), so Files opens them in Clean Page. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-cleanpage-book">
+    <comment>Clean Page book</comment>
+    <glob pattern="*.cleanbook"/>
+    <magic priority="60"><match type="string" offset="0" value="CLEANBOOK1"/></magic>
+  </mime-type>
+</mime-info>

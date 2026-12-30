@@ -19,6 +19,8 @@ dotnet publish "$ROOT/desktop/CleanPage.Linux/CleanPage.Linux.csproj" -c Release
 ln -s ../lib/clean-page/clean-page "$PKG/usr/bin/clean-page"
 
 cp "$HERE/app.cleanpage.CleanPage.desktop" "$PKG/usr/share/applications/"
+mkdir -p "$PKG/usr/share/mime/packages"                  # book files (.cleanbook) open in Clean Page
+cp "$HERE/app.cleanpage.CleanPage.mime.xml" "$PKG/usr/share/mime/packages/app.cleanpage.CleanPage.xml"
 for s in 16 32 128 256 512; do
     d="$PKG/usr/share/icons/hicolor/${s}x${s}/apps"
     mkdir -p "$d"

@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 29, 2026 (the Windows app targets the Windows SDK for Windows Hello; earlier, Dec 22: private feedback repository; report notes and "replied"; Claude's key can set status and add notes; Mac screenshots print crash reports; reports carry three pictures; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
+Last updated: December 30, 2026 (branch `away/desktop`: the Ubuntu package registers Clean Page book files; earlier, Dec 29: the Windows app targets the Windows SDK for Windows Hello; earlier, Dec 22: private feedback repository; report notes and "replied"; Claude's key can set status and add notes; Mac screenshots print crash reports; reports carry three pictures; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
 
 ---
 
@@ -37,7 +37,7 @@ These everyday builds are signed "ad hoc" (no Apple certificate) and are for tes
 
 The iPhone/iPad app is built by GitHub too (section 3), so Xcode is never needed for it. To open it in Xcode anyway: `brew install xcodegen`, then in Terminal `cd iOS && xcodegen generate`, and open `iOS/CleanPage.xcodeproj` (made from `iOS/project.yml`; it is not kept in git). Plug in the iPhone, pick it at the top of the window and press Run.
 
-The Windows and Ubuntu versions are built only by GitHub (section 3); you don't need a Windows or Linux computer. A developer who wants to build them by hand needs the .NET 10 SDK: on Ubuntu, `desktop/linux/build-deb.sh 1.2 amd64` makes the package in `desktop/out/`; on Windows (with `clang` from the Visual Studio installer or LLVM), `dotnet publish desktop/CleanPage.Windows -c Release -r win-x64 --self-contained`.
+The Windows and Ubuntu versions are built only by GitHub (section 3); you don't need a Windows or Linux computer. A developer who wants to build them by hand needs the .NET 10 SDK: on Ubuntu, `desktop/linux/build-deb.sh 1.2 amd64` makes the package in `desktop/out/` (it also registers `.cleanbook` book files with `desktop/linux/app.cleanpage.CleanPage.mime.xml`); on Windows (with `clang` from the Visual Studio installer or LLVM), `dotnet publish desktop/CleanPage.Windows -c Release -r win-x64 --self-contained`.
 
 ## 3. Automatic builds (GitHub Actions)
 

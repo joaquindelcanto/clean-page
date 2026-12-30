@@ -20,7 +20,7 @@ public static class App
         {
             window ??= new MainWindow(app);
             window.Window.Present();
-            window.Model.Add(a.Files.Select(f => f.GetPath()).Where(p => p != null)!);
+            window.OpenPaths(a.Files.Select(f => f.GetPath()).Where(p => p != null)!);
         };
         return app.RunWithSynchronizationContext(new[] { "clean-page" }.Concat(args).ToArray());
     }
@@ -38,7 +38,7 @@ public static class App
                                               linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%);
                             background-size: 16px 16px; background-position: 0 0, 8px 8px; }
             .thumb { border-radius: 6px; }
-        ");
+        " + BookArt.Css());
         StyleContext.AddProviderForDisplay(Gdk.Display.GetDefault()!, css, 600);
     }
 }
@@ -106,7 +106,7 @@ static class Ui
 
 /// The main window. GNOME-style: a photo list on the left, the preview in the middle and the adjustments on the
 /// right, following the same layout and wording as the Mac app (macOS/Sources/Views.swift).
-public sealed class MainWindow
+public sealed partial class MainWindow
 {
     public Adw.ApplicationWindow Window { get; }
     public AppModel Model { get; }
@@ -152,14 +152,14 @@ public sealed class MainWindow
         Window.SetIconName(Program.AppId);
 
         split.SetSidebar(BuildSidebar());
-        split.SetContent(BuildContent());
+        split.SetContent(BuildMainArea());
         split.SetMinSidebarWidth(220);
         split.SetMaxSidebarWidth(320);
 
         mainStack.AddNamed(BuildWelcome(), "welcome");
         mainStack.AddNamed(split, "work");
         mainStack.TransitionType = StackTransitionType.Crossfade;
-        toasts.SetChild(mainStack);
+        toasts.SetChild(WithBusyCard(mainStack));
         Window.SetContent(toasts);
 
         AddActions();
@@ -169,8 +169,12 @@ public sealed class MainWindow
         Window.OnCloseRequest += (_, _) => { Model.Shutdown(); return false; };
         // Hidden locks again when the window is minimised (GTK calls that "suspended")
         Window.OnNotify += (_, a) => { if (a.Pspec.GetName() == "suspended" && Window.Suspended) Model.LockHidden(); };
+        // ← and → turn an open book's pages
+        var bookKeys = EventControllerKey.New();
+        bookKeys.OnKeyPressed += (_, a) => BookKey(a.Keyval);
+        Window.AddController(bookKeys);
         RebuildList();
-        OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
+        OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item | Change.Books | Change.OpenBook);
         Model.CheckForUpdates(Program.Version, "linux");
         Task.Run(Feedback.SendWaitingAsync);                 // feedback saved while offline
     }
@@ -188,14 +192,17 @@ public sealed class MainWindow
         list.OnRowSelected += (_, a) =>
         {
             if (updatingList || a.Row == null) return;
+            var book = bookRows.FirstOrDefault(b => b.Row == a.Row);
+            if (book.Row != null) { Model.OpenBook = book.Id; return; }
             var id = rows.FirstOrDefault(kv => kv.Value == a.Row).Key;
-            if (id != Guid.Empty) Model.Selection = id;
+            if (id != Guid.Empty) Model.ShowPage(id);
         };
         // the Hidden section's rows: "Hidden" (locked) opens it, "Lock Hidden" closes it
         list.OnRowActivated += (_, a) =>
         {
             if (a.Row == hiddenRow) Model.OpenHidden();
             else if (a.Row == lockRow) Model.LockHidden();
+            else if (a.Row == newBookRow) NewBook();
         };
         var keys = EventControllerKey.New();
         keys.OnKeyPressed += (_, a) =>
@@ -223,16 +230,22 @@ public sealed class MainWindow
         return view;
     }
 
-    Widget BuildContent()
+    /// The button that shows and hides the sidebar (one in each main area's header bar).
+    ToggleButton SidebarToggle()
     {
-        var header = Adw.HeaderBar.New();
         var sidebarToggle = ToggleButton.New();
         sidebarToggle.IconName = "sidebar-show-symbolic";
         sidebarToggle.TooltipText = "Show the photo list";
         sidebarToggle.Active = true;
-        sidebarToggle.OnToggled += (b, _) => split.SetShowSidebar(b.Active);
+        sidebarToggle.OnToggled += (b, _) => { if (split.GetShowSidebar() != b.Active) split.SetShowSidebar(b.Active); };
         split.OnNotify += (_, a) => { if (a.Pspec.GetName() == "show-sidebar") sidebarToggle.Active = split.GetShowSidebar(); };
-        header.PackStart(sidebarToggle);
+        return sidebarToggle;
+    }
+
+    Widget BuildContent()
+    {
+        var header = Adw.HeaderBar.New();
+        header.PackStart(SidebarToggle());
 
         // Cleaned / Instagram 3:4 / Print / Transparent / Original
         viewBar = Box.New(Orientation.Horizontal, 0);
@@ -342,6 +355,11 @@ public sealed class MainWindow
         section1.Append("Share / Export…", "win.share");
         section1.Append("Artist Profile…", "win.artist");
         menu.AppendSection(null, section1);
+        var books = Gio.Menu.New();
+        books.Append("New Book", "win.new-book");
+        books.Append("Open Book File…", "win.open-book");
+        books.Append("Send Book…", "win.send-book");
+        menu.AppendSection(null, books);
         var section2 = Gio.Menu.New();
         section2.Append("Zoom In", "win.zoom-in");
         section2.Append("Zoom Out", "win.zoom-out");
@@ -396,6 +414,7 @@ public sealed class MainWindow
         Action("report", () => new FeedbackDialog(Window, Model, Model.SelectedItem));
         Action("artist", () => new ArtistDialog(Window, Model, null));
         Action("about", ShowAbout);
+        AddBookActions((name, run, accels) => Action(name, run, accels));
         Action("close", () => Window.Close(), "<Control>w");
         app.SetAccelsForAction("app.quit", new[] { "<Control>q" });
         var quit = Gio.SimpleAction.New("quit", null);
@@ -414,7 +433,7 @@ public sealed class MainWindow
                 if (a.Value.GetBoxed(Gdk.FileList.GetGType()) is IntPtr ptr && ptr != IntPtr.Zero)
                 {
                     var files = FileListPaths(ptr);
-                    Model.Add(files);
+                    OpenPaths(files);
                     return true;
                 }
             }
@@ -486,9 +505,11 @@ public sealed class MainWindow
     void OnModelChanged(Change c)
     {
         if ((c & Change.Preferences) != 0) foreach (var u in artistDots) u();
-        if ((c & Change.Items) != 0) RebuildList();
+        if ((c & (Change.Items | Change.Books | Change.Hidden)) != 0) RebuildList();
+        else if ((c & Change.Rows) != 0) foreach (var b in bookRows) RedrawCover(b.Row);
         if ((c & (Change.Rows | Change.Item)) != 0) UpdateRows();
-        if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
+        if ((c & (Change.Items | Change.Selection | Change.Books | Change.OpenBook | Change.Hidden)) != 0) SelectRow();
+        OnBooksChanged(c);
         if ((c & Change.Removal) != 0 && Model.PendingRemoval != null) ConfirmRemoval();
         if ((c & Change.HideReminder) != 0) ShowHideReminder();
         if ((c & Change.Update) != 0) UpdateBanner();
@@ -498,7 +519,13 @@ public sealed class MainWindow
             GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () => { ShowNaming(); return false; });
         }
         shareButton.Sensitive = Model.SelectedItem != null && !Model.EditingCorners;
-        mainStack.SetVisibleChildName(Model.Items.Count == 0 ? "welcome" : "work");
+        mainStack.SetVisibleChildName(Model.Items.Count == 0 && Model.Books.Count == 0 ? "welcome" : "work");
+        // with books but no pages (only books shared with you), show a book rather than an empty page
+        if (Model.Items.Count == 0 && Model.OpenBook == null && Model.Books.Count > 0)
+        {
+            var first = Model.Books[0].Id;
+            GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () => { if (Model.Items.Count == 0 && Model.OpenBook == null && Model.Book(first) != null) Model.OpenBook = first; return false; });
+        }
 
         bool editing = Model.EditingCorners;
         viewBar.Sensitive = !editing;
@@ -520,7 +547,8 @@ public sealed class MainWindow
         updatingList = true;
         list.RemoveAll();
         rows.Clear();
-        hiddenRow = lockRow = null;
+        hiddenRow = lockRow = newBookRow = null;
+        AddBookRows();
         void AddPage(PhotoItem item)
         {
             var row = ListBoxRow.New();
@@ -623,18 +651,19 @@ public sealed class MainWindow
         box.AddController(hover);
         // right-click menu
         var menuModel = Gio.Menu.New();
+        var group = Gio.SimpleActionGroup.New();
         menuModel.Append("Share / Export…", "row.share");
+        AddToBookMenu(menuModel, group, item);
         menuModel.Append(item.Hidden ? "Unhide" : "Hide", "row.hide");
         menuModel.Append("Remove from List", "row.remove");
         var popover = PopoverMenu.NewFromModel(menuModel);
         popover.SetParent(box);
         popover.HasArrow = false;
-        var group = Gio.SimpleActionGroup.New();
         var removeAction = Gio.SimpleAction.New("remove", null);
         removeAction.OnActivate += (_, _) => Model.RequestRemove(item.Id);
         group.AddAction(removeAction);
         var shareAction = Gio.SimpleAction.New("share", null);
-        shareAction.OnActivate += (_, _) => { Model.Selection = item.Id; ShowShare(); };
+        shareAction.OnActivate += (_, _) => { Model.ShowPage(item.Id); ShowShare(); };
         group.AddAction(shareAction);
         var hideAction = Gio.SimpleAction.New("hide", null);
         hideAction.OnActivate += (_, _) => Model.SetHidden(item.Id, !item.Hidden);
@@ -648,6 +677,7 @@ public sealed class MainWindow
             popover.Popup();
         };
         box.AddController(right);
+        MakeDraggable(box, item.Id);
         return box;
     }
 
@@ -660,7 +690,8 @@ public sealed class MainWindow
     void SelectRow()
     {
         updatingList = true;
-        if (Model.Selection is Guid id && rows.TryGetValue(id, out var row)) list.SelectRow(row);
+        if (Model.OpenBook is Guid book && bookRows.FirstOrDefault(b => b.Id == book && b.Shared == Model.Book(book)?.IsShared).Row is { } bookRow) list.SelectRow(bookRow);
+        else if (Model.OpenBook == null && Model.Selection is Guid id && rows.TryGetValue(id, out var row)) list.SelectRow(row);
         else list.UnselectAll();
         updatingList = false;
     }
@@ -725,7 +756,7 @@ public sealed class MainWindow
     void ShowNaming()
     {
         if (Model.Naming is not { } item) { namingShown = false; return; }
-        Model.Selection = item.Id;
+        Model.ShowPage(item.Id);
         _ = new NamingDialog(this, item, () =>
             GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () => { ShowNaming(); return false; }));
     }

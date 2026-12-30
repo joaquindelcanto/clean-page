@@ -61,6 +61,31 @@ public sealed partial class AppModel
     public string? BookBusy { get => bookBusy; private set { bookBusy = value; Notify(Change.BookAlert); } }
     ReadyBookFile? readyBookFile;
     public ReadyBookFile? ReadyBookFile { get => readyBookFile; set { readyBookFile = value; Notify(Change.BookFile); } }
+    /// The pictures the open book's leaves show.
+    public BookPictures BookPictures { get; }
+    Guid? openBook;
+    /// The book shown in the main area instead of a page (null = the selected page).
+    public Guid? OpenBook
+    {
+        get => openBook;
+        set { if (openBook != value) { openBook = value; Notify(Change.OpenBook); } }
+    }
+
+    /// Shows a page in the main area (closing the open book).
+    public void ShowPage(Guid id)
+    {
+        OpenBook = null;
+        Selection = id;
+    }
+
+    /// Makes a new book and opens it; the screen then opens its Cover & Pages settings.
+    public Guid NewBookAndOpen(IEnumerable<Guid>? pages = null)
+    {
+        var id = NewBook(pages);
+        OpenBook = id;
+        return id;
+    }
+
     /// Names a kept-both copy: "Title (from Windows, Dec 30)".
     public string DeviceName => OperatingSystem.IsWindows() ? "Windows" : "Ubuntu";
 
@@ -74,6 +99,7 @@ public sealed partial class AppModel
     void BooksChanged()
     {
         bookStore.Save(Books);
+        if (openBook is Guid open && Book(open) == null) { openBook = null; Notify(Change.OpenBook); }
         Notify(Change.Books);
     }
 
@@ -216,6 +242,64 @@ public sealed partial class AppModel
             return;
         }
         BuildBookFile(bookID, forOthers, includeHidden);
+    }
+
+    /// The title of a question or result about a book file (as the Mac's BookAlerts).
+    public string BookAlertTitle(BookAlert alert) => alert switch
+    {
+        BookAlert.IsThisYou => "Is This Your Book?",
+        BookAlert.Conflict => "Changed on Both Devices",
+        BookAlert.Done d => d.Title,
+        _ => "",
+    };
+
+    public string BookAlertMessage(BookAlert alert)
+    {
+        switch (alert)
+        {
+            case BookAlert.IsThisYou q:
+            {
+                string name = q.Import.Manifest.From.Name;
+                string who = name.Length == 0 ? "another Clean Page" : name + "'s Clean Page";
+                string device = q.Import.Manifest.Device ?? "device";
+                return "“" + q.Import.Title + "” came from " + who + ", with the original photos. Is it you, on another " + device + "? "
+                       + "Your own books stay editable; someone else's go to Books Shared With You.";
+            }
+            case BookAlert.Conflict c:
+            {
+                string device = c.Import.Manifest.Device ?? "device";
+                string there = device == DeviceName ? "other " + device + " computer" : device;
+                return "“" + c.Import.Title + "” was changed on this computer and on the " + there + " since it was last sent.";
+            }
+            case BookAlert.Done d: return d.Message;
+            default: return "";
+        }
+    }
+
+    /// What the Send question explains.
+    public const string SendExplanation = "To your other devices, the book keeps the original photos and edits, so its pages stay editable there. "
+        + "To someone else, it holds only the finished pictures, signed with the artist's name. Your notes stay here.";
+
+    /// What a ready book file holds.
+    public static string ReadyFileText(bool forOthers) => forOthers
+        ? "It holds the finished pictures, signed with the artist's name. Your original photos and notes stay here."
+        : "It holds the original photos and edits, so the pages stay editable on your other devices. Open it there in Clean Page.";
+
+    /// The question before deleting a book (yours) or removing one (shared with you).
+    public (string Title, string Message, string Button) DeleteBookQuestion(BookRecord b)
+    {
+        string title = b.Title.Length == 0 ? "Untitled" : b.Title;
+        return b.IsShared
+            ? ("Remove “" + title + "”?", "It goes from this computer. Whoever shared it can send it again.", "Remove Book")
+            : ("Delete “" + title + "”?", "The book goes; its pages stay in the list.", "Delete Book");
+    }
+
+    /// A book's caption in the sidebar: how many pages, and who shared it.
+    public string BookCaption(BookRecord b)
+    {
+        int n = ShownPages(b).Count;
+        string pages = n == 1 ? "1 page" : n + " pages";
+        return b.From is { } from ? "From " + (from.Name.Length == 0 ? "someone" : from.Name) + " · " + pages : pages;
     }
 
     /// The question asked before sending a book with hidden pages: title, message, and the two answers.
@@ -721,6 +805,7 @@ public sealed partial class AppModel
     /// A received picture, or a page whose photo changed: its thumbnail again.
     void PictureArrived(PhotoItem item)
     {
+        BookPictures.Forget(item.Id);
         item.Thumbnail = null;
         LoadThumbnail(item);
     }
