@@ -39,7 +39,7 @@ def run(path, keep=False, margin=0.20, tone=None, quad=None):
     igs = np.zeros((1440, 1080, 4), np.uint8); L.cp_resize(ptr(igf), ig.w, ig.h, ig.w * 4, ptr(igs), 1080, 1440, 1080 * 4)
     L.cp_field_free(C.c_void_p(f))
     info = dict(found=found, bleed=''.join(k for k, v in zip('LRTB', (an.bleedL, an.bleedR, an.bleedT, an.bleedB)) if v) or '-', trim=[round(v, 3) for v in (an.trimL, an.trimR, an.trimT, an.trimB)],
-                cover=[round(100 * v, 1) for v in (an.coverL, an.coverR, an.coverT, an.coverB)], t=dict(detect=round(t1-t0, 2), analyze=round(t3-t2, 2), render=round(t4-t3, 2)), main=(m.x, m.y, m.w, m.h), page=(pw, ph))
+                cover=[round(100 * v, 1) for v in (an.coverL, an.coverR, an.coverT, an.coverB)], t=dict(detect=round(t1-t0, 2), analyze=round(t3-t2, 2), render=round(t4-t3, 2)), main=(m.x, m.y, m.w, m.h), page=(pw, ph), surface=an.surface)
     return out, igs, page, info
 if __name__ == '__main__':
     # usage: python3 test_core.py <Samples folder> [name filter ...]

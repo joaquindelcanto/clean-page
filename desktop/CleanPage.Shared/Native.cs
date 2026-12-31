@@ -20,7 +20,7 @@ public struct CPAnalysis
     public int HasArt;
     public float PatchX, PatchY, PatchW, PatchH;
     public float CoverL, CoverR, CoverT, CoverB;
-    public int Surface;                              // 0 = white paper; 1 = a dark surface such as a chalkboard, kept in its colour (Dec 22, 2026)
+    public int Surface;                              // 0 = white paper; 1 = a surface kept in its colour: dark (a chalkboard, Dec 22, 2026) or light coloured (kraft paper, coloured card, Dec 31); 2 = a painting, as photographed
     public float SurfaceR, SurfaceG, SurfaceB;       // the bare surface's colour after cleaning (sRGB 0..1)
 }
 

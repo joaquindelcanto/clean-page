@@ -652,6 +652,40 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
         for (size_t i = 0; i < N; i++) for (int c = 0; c < 3; c++) bg[3 * i + c] *= cal[c];
         free(zone);
     }
+    /* Light coloured surfaces (Dec 31): coloured card, kraft paper. By colour alone, kraft paper looks just like white
+       paper under a warm lamp (the samples, all white paper, reach log r/g 0.62, log b/g -1.0). Three signs tell them
+       apart, and any one is enough:
+       - the paper's colour is not one any lamp gives white paper: lamps run from orange to blue along a line
+         (log b/g = -1.45 log r/g in the samples, within 0.11 of it); pink, green or yellow card lies well off it;
+       - it is far further along that line than any lamp (samples at most 1.18): kraft or orange card under a warm lamp;
+       - black ink and pencil reflect a little of whatever light falls on them, so they show the light's colour: on
+         white paper under a warm lamp the darkest marks are as warm as the paper (samples: at least 1.2 times, in
+         the same direction), on kraft paper in white light they are grey while the paper is brown.
+       Then the surface keeps its own colour, as dark surfaces do (surface = 1), evened out across the page. */
+    int light = 0;
+    if (!keep && !painting) {
+        float lr = logf(fmaxf(med[0], 1e-4f) / fmaxf(med[1], 1e-4f)), lb = logf(fmaxf(med[2], 1e-4f) / fmaxf(med[1], 1e-4f));
+        float pp = lr * lr + lb * lb, tint = (lb + 1.45f * lr) / 1.761f, along = (lr - 1.45f * lb) / 1.761f;
+        double sd[3] = {0, 0, 0}; long nd = 0;           /* the darkest marks' colour, beside the paper's own */
+        float *dr = (float *)malloc(sizeof(float) * N); int *dh = (int *)calloc(1000, sizeof(int));
+        for (size_t i = 0; i < N; i++) {
+            float lm = fmaxf(lin[3 * i], fmaxf(lin[3 * i + 1], lin[3 * i + 2])), pm = fmaxf(bg[3 * i], fmaxf(bg[3 * i + 1], bg[3 * i + 2]));
+            dr[i] = lm / (pm + 1e-4f); dh[imin(999, (int)(dr[i] * 1000.f))]++;
+        }
+        float dq = fminf(hist_quantile(dh, 1000, (long)N, 0.003f, 1.f), 0.25f); free(dh);
+        for (size_t i = 0; i < N; i++) {
+            if (dr[i] > dq) continue;
+            for (int c = 0; c < 3; c++) sd[c] += lin[3 * i + c] / (bg[3 * i + c] + 1e-4f) * med[c];
+            nd++;
+        }
+        free(dr);
+        float ir = logf((float)(sd[0] + 1e-6) / (float)(sd[1] + 1e-6)), ib = logf((float)(sd[2] + 1e-6) / (float)(sd[1] + 1e-6));
+        float k = pp > 1e-6f ? (ir * lr + ib * lb) / pp : 1.f, perp = pp > 1e-6f ? (ir * -lb + ib * lr) / sqrtf(pp) : 0.f;
+        int offLine = fabsf(tint) > 0.28f && pp > 0.04f;
+        int farAlong = along > 1.55f || along < -0.90f;
+        int greyInk = nd > (long)(N / 500) && pp > 0.04f && k < 0.60f && fabsf(perp) < 0.20f;
+        light = offLine || farAlong || greyInk;
+    }
     free(den);
     if (keep) {     /* a kept surface comes out at about its typical colour across the page (a little to the dark side), not that of its commonest part */
         for (int c = 0; c < 3; c++) {
@@ -660,8 +694,18 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
             surf[c] = clampf(hist_quantile(hh, 2000, (long)N, 0.3f, 1.0f), 1e-3f, 1.f); free(hh);   /* light falling on it only adds glare: lean darker */
         }
     }
+    if (light) {    /* a light coloured surface comes out at its typical colour across the page */
+        for (int c = 0; c < 3; c++) {
+            int *hh = (int *)calloc(2000, sizeof(int));
+            for (size_t i = 0; i < N; i++) hh[imin(1999, (int)(bg[3 * i + c] * 2000.f))]++;
+            surf[c] = clampf(hist_quantile(hh, 2000, (long)N, 0.5f, 1.0f), 1e-3f, 1.f); free(hh);
+        }
+    }
     CPField *f = (CPField *)calloc(1, sizeof(CPField)); f->wr = wr; f->hr = hr; f->gain = bg;
-    if (keep) {
+    if (light) {
+        for (size_t i = 0; i < N * 3; i++) bg[i] = surf[i % 3] / (bg[i] > 1e-4f ? bg[i] : 1e-4f);
+        keep = 1;       /* from here on, as any kept surface: marks are what differs from its colour */
+    } else if (keep) {
         /* Where a kept surface is darker than its typical colour, less light falls there: everything is brightened in
            proportion, as for paper. Where it is lighter, on a dark surface that is mostly sheen, light reflected
            off it on top of everything (a window's light across a board): that much is taken away instead, so the
@@ -683,7 +727,7 @@ CPField *cp_analyze(const uint8_t *rgba, int32_t w, int32_t h, int32_t stride, C
         if (keep) {     /* how like bare surface: 1 = the surface's colour, lower the more it differs (as white paper's min channel) */
             float dmax = 0;
             for (int c = 0; c < 3; c++) {
-                float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c] - f->offset[3 * i + c], 0, TONE_MAX)), &dt);
+                float v = tone_curve(lin_to_srgb(clampf(lin[3 * i + c] * f->gain[3 * i + c] - (f->offset ? f->offset[3 * i + c] : 0), 0, TONE_MAX)), &dt);
                 dmax = fmaxf(dmax, fabsf(v - tone_curve(lin_to_srgb(surf[c]), &dt)));
             }
             cmin[i] = 1.f - dmax;
