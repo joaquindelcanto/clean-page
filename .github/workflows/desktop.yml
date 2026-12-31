@@ -1,6 +1,7 @@
 # Checks that the Windows and Ubuntu apps still build and clean a photo, every time their code changes.
 # Started by hand with "screenshot", the Windows job also opens the app and prints a picture of its window
-# into the log (base64 JPEG between SCREENSHOT markers), so it can be looked at without a Windows PC.
+# into the log (base64 JPEG between SCREENSHOT markers), so it can be looked at without a Windows PC: the welcome
+# screen, two photos, then a book made of them (--demo book|page|settings|arrange).
 name: Build Windows and Ubuntu apps
 
 on:
@@ -81,6 +82,16 @@ jobs:
           Shot "welcome"
           Stop-Process -Id $app.Id
           Start-Sleep -Seconds 2
-          Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('macOS/Resources/welcome-before.jpg', 'macOS/Resources/welcome-after.jpg')
+          $app = Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('macOS/Resources/welcome-before.jpg', 'macOS/Resources/welcome-after.jpg') -PassThru
           Start-Sleep -Seconds 15
           Shot "photos"
+          Stop-Process -Id $app.Id
+          # books: a book of those two pages (made-up title), its cover, a spread, Cover & Pages and Arrange
+          foreach ($screen in @('book', 'page', 'settings', 'arrange')) {
+            Start-Sleep -Seconds 2
+            $app = Start-Process -FilePath "out-win/Clean Page.exe" -ArgumentList @('--demo', $screen) -PassThru
+            Start-Sleep -Seconds 15
+            if ($app.HasExited) { Write-Output "The app closed by itself on '$screen' (exit code $($app.ExitCode))" }
+            Shot $screen
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          }

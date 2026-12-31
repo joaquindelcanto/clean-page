@@ -26,3 +26,8 @@ USING IT
 The first screen walks you through it, and "How to Use Clean Page" in the menu
 (the ... button) brings it back any time.
 Your list of photos and their settings are kept in %LOCALAPPDATA%\Clean Page.
+
+BOOKS
+A book sent from Clean Page on another computer, an iPhone or an iPad is a
+.cleanbook file. To open it, drag it onto the Clean Page window, or choose
+Open Book File... in the menu (the ... button).

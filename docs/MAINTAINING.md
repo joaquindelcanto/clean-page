@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 30, 2026 (branch `away/desktop`: the Ubuntu package registers Clean Page book files; earlier, Dec 29: the Windows app targets the Windows SDK for Windows Hello; earlier, Dec 22: private feedback repository; report notes and "replied"; Claude's key can set status and add notes; Mac screenshots print crash reports; reports carry three pictures; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
+Last updated: December 31, 2026 (branch `away/desktop`: the Windows screenshots also show a book; Dec 30: the Ubuntu package registers Clean Page book files; earlier, Dec 29: the Windows app targets the Windows SDK for Windows Hello; earlier, Dec 22: private feedback repository; report notes and "replied"; Claude's key can set status and add notes; Mac screenshots print crash reports; reports carry three pictures; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
 
 ---
 
@@ -44,7 +44,7 @@ The Windows and Ubuntu versions are built only by GitHub (section 3); you don't 
 Seven workflows in `.github/workflows/`:
 
 - **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. Started by hand with "screenshots" ticked, it also prints pictures of the app's screens into the log, and the start of a crash report if the app crashed meanwhile. It uses no secrets.
-- **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log. It uses no secrets.
+- **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log: the welcome screen, two test photos, then a book made of them (cover, a spread, Cover & Pages, Arrange). It uses no secrets.
 - **`release.yml`** builds, signs, notarizes and publishes a version for all three systems (section 4).
 - **`mac-dev.yml`** builds "Clean Page Dev", the development version of the Mac app, after every change to the Mac app or the shared engine on `main` (or by hand: Actions > Mac dev build > Run workflow). It is signed and notarized like a release, with the same secrets, and published to the rolling `dev` pre-release (section 4b). It never runs for pull requests.
 - **`ios.yml`** builds the iPhone/iPad app for Apple's simulator on every change to its code (or to `Core/` or `Shared/`). Started by hand (Actions > Build iPhone and iPad app > Run workflow, tick "screenshots") it also runs the app in iPhone 13 mini and 12.9-inch iPad Pro simulators and prints pictures of its screens into the log. It signs nothing and uses no secrets.

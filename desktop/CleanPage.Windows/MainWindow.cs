@@ -10,7 +10,8 @@ namespace CleanPage.Windows;
 
 /// The main window, in the Windows 11 style: a photo list on the left, the preview in the middle and the
 /// adjustments on the right, with the same layout and wording as the Mac app (macOS/Sources/Views.swift).
-public sealed class MainWindow : Window
+/// Books (the list's top part, and an open book in place of the preview) are in Books.cs.
+public sealed partial class MainWindow : Window
 {
     public AppModel Model { get; }
     readonly ImageCanvas canvas;
@@ -59,7 +60,7 @@ public sealed class MainWindow : Window
         AllowDrop = true;
         Drop += (_, e) =>
         {
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) Model.Add(files);
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) OpenPaths(files);
         };
         DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
 
@@ -71,8 +72,9 @@ public sealed class MainWindow : Window
         listHeader.Children.Add(new TextBlock { Text = "Photos", FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         list.SelectionChanged += (_, _) =>
         {
-            if (updatingList || list.SelectedItem is not ListBoxItem li || li.Tag is not Guid id) return;
-            Model.Selection = id;
+            if (updatingList || list.SelectedItem is not ListBoxItem li) return;
+            if (li.Tag is BookTag book) Model.OpenBook = book.Id;
+            else if (li.Tag is Guid id) Model.ShowPage(id);
         };
         list.KeyDown += (_, e) => { if (e.Key == Key.Delete || e.Key == Key.Back) { Model.RequestRemoveSelected(); e.Handled = true; } };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
@@ -171,8 +173,10 @@ public sealed class MainWindow : Window
         Place(workArea, sidebar, 0);
         Place(workArea, new Border { Width = 1, Background = Divider }, 1);
         Place(workArea, previewColumn, 2);
-        Place(workArea, new Border { Width = 1, Background = Divider }, 3);
+        var inspectorDivider = new Border { Width = 1, Background = Divider };
+        Place(workArea, inspectorDivider, 3);
         Place(workArea, inspectorScroll, 4);
+        BuildBookArea(workArea, 2, 3, previewColumn, inspectorDivider, inspectorScroll);
 
         welcome = new Welcome(this, false).Root;
 
@@ -191,7 +195,7 @@ public sealed class MainWindow : Window
         DockPanel.SetDock(banner, Dock.Top);
         root.Children.Add(banner);
         root.Children.Add(body);
-        Content = root;
+        Content = WithOverlays(root);
 
         AddShortcuts();
         Activated += (_, _) => { foreach (var u in artistDots) u(); };
@@ -208,7 +212,7 @@ public sealed class MainWindow : Window
         Microsoft.Win32.SystemEvents.PowerModeChanged += power;
         Closed += (_, _) => { Microsoft.Win32.SystemEvents.SessionSwitch -= sessionSwitch; Microsoft.Win32.SystemEvents.PowerModeChanged -= power; };
         RebuildList();
-        OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item);
+        OnModelChanged(Change.Items | Change.Selection | Change.Preview | Change.Loading | Change.Message | Change.Corners | Change.Zoom | Change.Item | Change.Books | Change.OpenBook);
         Loaded += (_, _) => Model.CheckForUpdates(Program.Version, "windows");
         Loaded += async (_, _) => await Feedback.SendWaitingAsync();     // feedback saved while offline
         // Narrow windows (small laptops, large text scaling): slimmer side columns leave room for the picture.
@@ -227,7 +231,7 @@ public sealed class MainWindow : Window
         g.Children.Add(e);
     }
 
-    ContextMenu MainMenu()
+    internal ContextMenu MainMenu()
     {
         var m = new ContextMenu();
         MenuItem Item(string header, Action run, string? gesture = null)
@@ -240,6 +244,8 @@ public sealed class MainWindow : Window
         Item("Add Photos…", ChoosePhotos, "Ctrl+O");
         Item("Rotate", () => Model.RotateSelected(), "Ctrl+R");
         Item("Share / Export…", ShowShare, "Ctrl+E");
+        m.Items.Add(new Separator());
+        AddBookMenuItems(m);
         var artistItem = Item("Artist Profile…", () => new ArtistDialog(this, Model).ShowDialog());
         m.Opened += (_, _) => artistItem.Header = Model.Prefs.ArtistName.Length > 0 ? "Artist Profile…" : "Set Up Artist Profile…";
         m.Items.Add(new Separator());
@@ -261,8 +267,11 @@ public sealed class MainWindow : Window
         {
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             if (e.OriginalSource is TextBox && !ctrl) return;
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            if (!ctrl && BookKey(e)) { e.Handled = true; return; }
             switch (e.Key)
             {
+                case Key.N when ctrl && shift: NewBook(); break;
                 case Key.O when ctrl: ChoosePhotos(); break;
                 case Key.R when ctrl: Model.RotateSelected(); break;
                 case Key.E when ctrl: ShowShare(); break;
@@ -310,9 +319,11 @@ public sealed class MainWindow : Window
     void OnModelChanged(Change c)
     {
         if ((c & Change.Preferences) != 0) foreach (var u in artistDots) u();
-        if ((c & Change.Items) != 0) RebuildList();
+        if ((c & (Change.Items | Change.Books | Change.Hidden)) != 0) RebuildList();
+        else if ((c & Change.Rows) != 0) RedrawCovers();
         if ((c & (Change.Rows | Change.Item)) != 0) UpdateRows();
-        if ((c & (Change.Items | Change.Selection)) != 0) SelectRow();
+        if ((c & (Change.Items | Change.Selection | Change.Books | Change.OpenBook | Change.Hidden)) != 0) SelectRow();
+        OnBooksChanged(c);
         if ((c & Change.Removal) != 0 && Model.PendingRemoval != null) ConfirmRemoval();
         if ((c & Change.HideReminder) != 0) Dispatcher.BeginInvoke(() => Tell(Model.HideReminderTitle, Model.HideReminderText));
         if ((c & Change.Update) != 0) UpdateBanner();
@@ -322,7 +333,7 @@ public sealed class MainWindow : Window
             Dispatcher.BeginInvoke(ShowNaming);
         }
         shareButton.IsEnabled = Model.SelectedItem != null && !Model.EditingCorners;
-        body.Content = Model.Items.Count == 0 ? welcome : workArea;
+        body.Content = Model.Items.Count == 0 && Model.Books.Count == 0 ? welcome : workArea;
 
         bool editing = Model.EditingCorners;
         viewBar.IsEnabled = !editing;
@@ -348,6 +359,7 @@ public sealed class MainWindow : Window
         updatingList = true;
         list.Items.Clear();
         rows.Clear();
+        AddBookRows();
         void AddPage(PhotoItem item)
         {
             var li = new ListBoxItem { Tag = item.Id, Content = BuildRow(item), Padding = new Thickness(8, 4, 8, 4) };
@@ -436,8 +448,9 @@ public sealed class MainWindow : Window
         g.MouseLeave += (_, _) => remove.Opacity = 0;
         var menu = new ContextMenu();
         var share = new MenuItem { Header = "Share / Export…" };
-        share.Click += (_, _) => { Model.Selection = item.Id; ShowShare(); };
+        share.Click += (_, _) => { Model.ShowPage(item.Id); ShowShare(); };
         menu.Items.Add(share);
+        menu.Items.Add(AddToBookMenu(item));
         var hide = new MenuItem { Header = item.Hidden ? "Unhide" : "Hide" };
         hide.Click += (_, _) => Model.SetHidden(item.Id, !item.Hidden);
         menu.Items.Add(hide);
@@ -445,6 +458,8 @@ public sealed class MainWindow : Window
         mi.Click += (_, _) => Model.RequestRemove(item.Id);
         menu.Items.Add(mi);
         g.ContextMenu = menu;
+        g.Background = Brushes.Transparent;
+        BookArt.Draggable(g, item.Id);     // pages can be dragged onto a book
         return g;
     }
 
@@ -463,7 +478,8 @@ public sealed class MainWindow : Window
     void SelectRow()
     {
         updatingList = true;
-        list.SelectedItem = Model.Selection is Guid id && rows.TryGetValue(id, out var li) ? li : null;
+        if (Model.OpenBook is Guid book && bookRows.TryGetValue(book, out var bookRow)) list.SelectedItem = bookRow;
+        else list.SelectedItem = Model.OpenBook == null && Model.Selection is Guid id && rows.TryGetValue(id, out var li) ? li : null;
         updatingList = false;
     }
 
@@ -494,7 +510,7 @@ public sealed class MainWindow : Window
         {
             while (Model.Naming is { } item)
             {
-                Model.Selection = item.Id;
+                Model.ShowPage(item.Id);
                 new NamingDialog(this, item).ShowDialog();
             }
         }

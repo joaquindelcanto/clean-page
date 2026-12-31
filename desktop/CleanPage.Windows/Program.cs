@@ -18,8 +18,10 @@ public static class Program
         var window = new MainWindow();
         app.MainWindow = window;
         window.Show();
-        var files = args.Where(a => !a.StartsWith("--")).ToList();
-        if (files.Count > 0) window.Model.Add(files);
+        int demo = Array.IndexOf(args, "--demo");
+        if (demo >= 0 && demo + 1 < args.Length) window.Demo(args[demo + 1]);     // screenshots on GitHub only
+        var files = args.Where((a, i) => !a.StartsWith("--") && !(demo >= 0 && i == demo + 1)).ToList();
+        if (files.Count > 0) window.OpenPaths(files);      // photos, or book files (.cleanbook) opened with Clean Page
         return app.Run();
     }
 
