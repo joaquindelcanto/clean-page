@@ -87,3 +87,17 @@ Planned in the project's `claude/clean-page-mobile-plan.md` (Project doc). A Kot
 `cp_straighten`), a GitHub workflow `android.yml` that runs on push to `away/android` and builds a debug APK, and a
 first screen that opens a picture from the device and shows the cleaned version. No Play Store, no signing keys.
 Add any library to the third-party list in `LICENSE`.
+
+## After the five items (added Jan 1, 2027 by the run that finished item 5)
+Items 1, 2, 4 and 5 all have a first version. From now on, each run does the feedback pass if it's due, then the
+first unfinished of these, one piece per run, each left building:
+- **a. The owner's own idea report of Dec 30 (3f660324):** new pages start with contrast 1.3 and vividness 1.22
+  (where he put the sliders) instead of 1.0, in every app (Swift `PhotoSettings`, C# `PhotoSettings`, Android
+  `PhotoSettings`; Reset goes back to these; saved pages keep what they have). On a new branch `away/defaults` from
+  `main`. Run `tools/test_core.py` before and after on the samples and say in the log what changes (every picture
+  will look punchier). Leave it for him to merge or drop.
+- **b. Android, next stages (`away/android`)**, in the iPhone app's order: Color and Framing controls (the same
+  sliders and ranges as `iOS/Sources/Controls.swift`); saving and sharing through the system share sheet (cleaned,
+  3:4, transparent PNG); saved pages; corner editing. No camera yet, no Play Store, no signing keys. Keep the
+  emulator check and its screenshots passing.
+- When a and b are done: only the feedback pass, and otherwise a one-line log entry.
