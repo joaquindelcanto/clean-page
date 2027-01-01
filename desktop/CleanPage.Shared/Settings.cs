@@ -8,8 +8,12 @@ public sealed record PhotoSettings
     public bool KeepPage { get; init; }                 // keep the page as photographed instead of centring the artwork
     public double Margin { get; init; } = 0.20;         // fraction of the artwork's size
     public double Whitening { get; init; } = 0.5;       // 0...1
-    public double Contrast { get; init; } = 1.0;
-    public double Vividness { get; init; } = 1.0;
+    // New pages start a little punchier: where the owner set the sliders (idea report 3f660324, Dec 30, 2026).
+    // Reset goes back to these. Saved pages keep the values stored with them.
+    public double Contrast { get; init; } = 1.3;
+    public double Vividness { get; init; } = 1.22;
+    /// What contrast and vividness were before these defaults: used for a project file that doesn't say.
+    public const double OlderNeutral = 1.0;
     // Per-side margin in "Center artwork" mode. null = decide automatically (no margin where the artwork runs off the page).
     public bool? MarginL { get; init; }
     public bool? MarginR { get; init; }

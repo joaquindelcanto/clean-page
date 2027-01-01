@@ -52,8 +52,12 @@ struct PhotoSettings: Equatable {
     var keepPage = false          // keep the page as photographed instead of centring the artwork
     var margin = 0.20             // fraction of the artwork's size
     var whitening = 0.5           // 0...1
-    var contrast = 1.0
-    var vividness = 1.0
+    // New pages start a little punchier: where the owner set the sliders (idea report 3f660324, Dec 30, 2026).
+    // Reset goes back to these. Saved pages keep the values stored with them.
+    var contrast = 1.3
+    var vividness = 1.22
+    /// What contrast and vividness were before these defaults: used for a project file that doesn't say.
+    static let olderNeutral = 1.0
     // Per-side margin in "Center artwork" mode. nil = decide automatically (no margin where the artwork runs off the page).
     var marginL: Bool? = nil
     var marginR: Bool? = nil

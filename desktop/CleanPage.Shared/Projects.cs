@@ -97,8 +97,8 @@ public sealed class ProjectRecord
                     KeepPage = Bool(s, "keepPage") ?? d.KeepPage,
                     Margin = Num(s, "margin") ?? d.Margin,
                     Whitening = Num(s, "whitening") ?? d.Whitening,
-                    Contrast = Num(s, "contrast") ?? d.Contrast,
-                    Vividness = Num(s, "vividness") ?? d.Vividness,
+                    Contrast = Num(s, "contrast") ?? PhotoSettings.OlderNeutral,     // always written; missing = from before the new defaults
+                    Vividness = Num(s, "vividness") ?? PhotoSettings.OlderNeutral,
                     MarginL = Bool(s, "marginL"), MarginR = Bool(s, "marginR"), MarginT = Bool(s, "marginT"), MarginB = Bool(s, "marginB"),
                     PrintWidth = Num(s, "printWidth") ?? d.PrintWidth,
                     PrintHeight = Num(s, "printHeight") ?? d.PrintHeight,

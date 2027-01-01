@@ -122,8 +122,9 @@ extension PhotoSettings: Codable {
         keepPage = try c.decodeIfPresent(Bool.self, forKey: .keepPage) ?? keepPage
         margin = try c.decodeIfPresent(Double.self, forKey: .margin) ?? margin
         whitening = try c.decodeIfPresent(Double.self, forKey: .whitening) ?? whitening
-        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? contrast
-        vividness = try c.decodeIfPresent(Double.self, forKey: .vividness) ?? vividness
+        // A file without these was written when they started at 1.0 (they are always written now).
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? PhotoSettings.olderNeutral
+        vividness = try c.decodeIfPresent(Double.self, forKey: .vividness) ?? PhotoSettings.olderNeutral
         marginL = try c.decodeIfPresent(Bool.self, forKey: .marginL)
         marginR = try c.decodeIfPresent(Bool.self, forKey: .marginR)
         marginT = try c.decodeIfPresent(Bool.self, forKey: .marginT)
