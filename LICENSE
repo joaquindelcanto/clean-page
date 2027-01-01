@@ -42,3 +42,5 @@ This notice does not change those licenses.
   and Kotlin Programming Language contributors. https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt
 - Android NDK and Gradle build tools (used only to build the Android app, not included in it beyond the
   NDK's C runtime, which is under the Apache License 2.0 / BSD-style licenses).
+- AndroidX Test (Apache License 2.0) and JUnit 4 (Eclipse Public License 1.0): used only for the Android app's
+  automatic checks, not included in the app.

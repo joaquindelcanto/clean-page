@@ -16,6 +16,7 @@ android {
         targetSdk = 35
         versionCode = (project.findProperty("cpBuild") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("cpVersion") as String?) ?: "0.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")   // phones, and the emulator
         }
@@ -56,4 +57,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Only for the checks on an emulator (src/androidTest), not part of the app
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit-ktx:1.2.1")
+    androidTestImplementation("junit:junit:4.13.2")
 }

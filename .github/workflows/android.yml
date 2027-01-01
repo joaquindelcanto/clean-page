@@ -1,6 +1,9 @@
 # Builds the Android app (android/) as a debug APK, every time its code or the shared C engine changes.
 # First checks the app's page pipeline on the computer (tools/test_android_session.py), then builds with the NDK.
 # No signing keys and no Play Store: the debug APK is kept as a download of the run for 14 days.
+# The "emulator" job then runs the checks in android/app/src/androidTest on an Android emulator (a made-up photo,
+# signed "Sam Rivera") and prints the screenshots they take into its log: base64 JPEG between
+# "SCREENSHOT-BEGIN <name>" and "SCREENSHOT-END" lines.
 name: Build Android app
 
 on:
@@ -56,3 +59,50 @@ jobs:
           name: clean-page-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+
+  emulator:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Install the NDK and CMake
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Allow the emulator to use the processor's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build the app and its checks
+        run: gradle -p android assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Run the checks on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          # installed and run with adb (not Gradle's connected task, which uninstalls the app and its screenshots)
+          script: |
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r app.cleanpage.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.txt
+            adb pull /sdcard/Android/data/app.cleanpage/files/screens screens || true
+            grep -q "^OK (" instrument.txt || (adb logcat -d -s AndroidRuntime:E TestRunner:* | tail -60; exit 1)
+      - name: Print the screenshots
+        if: always()
+        run: |
+          for f in screens/*.jpg; do
+            [ -f "$f" ] || continue
+            echo "SCREENSHOT-BEGIN $(basename "$f" .jpg)"
+            base64 -w 0 "$f"; echo
+            echo "SCREENSHOT-END"
+          done
