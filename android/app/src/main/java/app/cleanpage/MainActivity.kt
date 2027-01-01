@@ -196,7 +196,7 @@ private fun Welcome(busy: Boolean, error: String?, choose: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Text(
             "Choose a photo. Clean Page finds the page, straightens it, and makes the paper white " +
-                "without changing the colours of the drawing. Everything stays on your phone.",
+                "without changing the colors of the drawing. Everything stays on your phone.",
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
         )
