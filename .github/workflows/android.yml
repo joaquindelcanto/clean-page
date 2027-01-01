@@ -1,0 +1,58 @@
+# Builds the Android app (android/) as a debug APK, every time its code or the shared C engine changes.
+# First checks the app's page pipeline on the computer (tools/test_android_session.py), then builds with the NDK.
+# No signing keys and no Play Store: the debug APK is kept as a download of the run for 14 days.
+name: Build Android app
+
+on:
+  push:
+    branches: [main, away/android]
+    paths: ['Core/**', 'android/**', 'tools/test_android_session.py', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_VERSION: "8.11.1"        # works with the Android Gradle plugin in android/build.gradle.kts
+  NDK_VERSION: "27.2.12479018"    # keep in step with ndkVersion in android/app/build.gradle.kts
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the page pipeline on the computer
+        run: |
+          python3 -m pip install -q numpy pillow
+          python3 tools/test_android_session.py
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+      - name: Install the NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Build the debug APK
+        run: gradle -p android assembleDebug --no-daemon --stacktrace -PcpBuild=${{ github.run_number }}
+      - name: Check the APK
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          ls -la "$apk"
+          unzip -l "$apk" | grep -E "lib/(arm64-v8a|x86_64)/libcleanpage.so"
+          test "$(unzip -l "$apk" | grep -c 'libcleanpage.so')" -eq 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clean-page-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

@@ -36,3 +36,9 @@ This notice does not change those licenses.
   https://github.com/gircore/gir.core/blob/main/license.txt
 - GTK 4 and libadwaita (Ubuntu app): GNU LGPL 2.1 or later; used from the system, not included.
 - XcodeGen (used only to build the iPhone/iPad app, not included): MIT License.
+- Android Jetpack libraries (Android app: AndroidX Core, Activity, Lifecycle, Jetpack Compose and Material 3):
+  Apache License 2.0, Copyright (c) The Android Open Source Project. https://www.apache.org/licenses/LICENSE-2.0
+- Kotlin standard library and kotlinx.coroutines (Android app): Apache License 2.0, Copyright (c) JetBrains s.r.o.
+  and Kotlin Programming Language contributors. https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt
+- Android NDK and Gradle build tools (used only to build the Android app, not included in it beyond the
+  NDK's C runtime, which is under the Apache License 2.0 / BSD-style licenses).

@@ -4,7 +4,7 @@ How Clean Page is built, released and signed, where every credential lives, and 
 
 **This file contains no passwords or keys, only where they are and how to replace them. Never add a secret value here.** The repository is public.
 
-Last updated: December 22, 2026 (private feedback repository; report notes and "replied"; Claude's key can set status and add notes; Mac screenshots print crash reports; reports carry three pictures; the Cloudflare key is made from a pre-filled link; the dev tag no longer moves; Send Feedback: the feedback server on Cloudflare, `server/`, `feedback-server.yml`, its three secrets and `macOS/Set Up Feedback.command`).
+Last updated: January 1, 2027 (Android groundwork on the branch `away/android`: the `android/` folder, `android.yml` and the Android tool versions to keep current; earlier, December 22, 2026: private feedback repository, report notes, the feedback server on Cloudflare).
 
 ---
 
@@ -23,7 +23,7 @@ Last updated: December 22, 2026 (private feedback repository; report notes and "
 | Technical notes on the app itself | `docs/HANDOFF.md` (how the image processing and interface work, history of decisions) |
 | Feedback reports (Send Feedback) | A small program and database on Cloudflare, in Joaquin's Cloudflare account: https://dash.cloudflare.com > Workers & Pages > `clean-page-feedback` (database: Storage & Databases > D1 > `clean-page-feedback`). Reports are read at https://clean-page-feedback.joaquin-delcanto.workers.dev/admin with the feedback key. The apps send to that address (`Shared/Feedback.swift`, `desktop/CleanPage.Shared/Feedback.cs`). Code in `server/`. |
 
-Folders: `server/` (the feedback server: `src/worker.js`, the database's tables in `migrations/`), `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `iOS/` (the iPhone/iPad app; `iOS/project.yml` describes its Xcode project), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
+Folders: `server/` (the feedback server: `src/worker.js`, the database's tables in `migrations/`), `Core/` (image-processing engine in C, shared by all platforms), `Shared/` (Swift shared by the Mac and iPhone/iPad apps), `macOS/` (the Mac app and its build scripts), `iOS/` (the iPhone/iPad app; `iOS/project.yml` describes its Xcode project), `desktop/` (the Windows and Ubuntu apps, written in C# with .NET 10, and their packaging), `android/` (the Android app, started January 2027: Kotlin, with the same engine built by Android's NDK), `.github/workflows/` (GitHub's build instructions), `docs/`, `tools/` (test scripts). The photos in `Samples/` and `Tests/` stay on the Mac only and are not in git.
 
 ## 2. Building on your own Mac
 
@@ -41,10 +41,11 @@ The Windows and Ubuntu versions are built only by GitHub (section 3); you don't 
 
 ## 3. Automatic builds (GitHub Actions)
 
-Seven workflows in `.github/workflows/`:
+Eight workflows in `.github/workflows/`:
 
 - **`build.yml`** builds the Mac app on every push to `main` that changes its code. A red X on the Actions page means the code no longer builds; open the run to see why. Started by hand with "screenshots" ticked, it also prints pictures of the app's screens into the log, and the start of a crash report if the app crashed meanwhile. It uses no secrets.
 - **`desktop.yml`** builds the Windows and Ubuntu apps on every change to their code (or to the shared engine), installs or runs them and cleans a test photo. Started by hand (Actions > Build Windows and Ubuntu apps > Run workflow, tick "screenshot") it also prints screenshots of the Windows app into its log. It uses no secrets.
+- **`android.yml`** builds the Android app as a test version (a debug APK) on every change to its code or the shared engine, after first checking the app's page-cleaning steps on the computer. The APK is kept as a download of the run for 14 days (Actions > Build Android app > the run > Artifacts). It signs nothing for a store and uses no secrets.
 - **`release.yml`** builds, signs, notarizes and publishes a version for all three systems (section 4).
 - **`mac-dev.yml`** builds "Clean Page Dev", the development version of the Mac app, after every change to the Mac app or the shared engine on `main` (or by hand: Actions > Mac dev build > Run workflow). It is signed and notarized like a release, with the same secrets, and published to the rolling `dev` pre-release (section 4b). It never runs for pull requests.
 - **`ios.yml`** builds the iPhone/iPad app for Apple's simulator on every change to its code (or to `Core/` or `Shared/`). Started by hand (Actions > Build iPhone and iPad app > Run workflow, tick "screenshots") it also runs the app in iPhone 13 mini and 12.9-inch iPad Pro simulators and prints pictures of its screens into the log. It signs nothing and uses no secrets.
@@ -154,7 +155,7 @@ None of these values are in the repository. GitHub secrets can be replaced but n
 
 ### 6.5 Windows and Ubuntu
 
-No credentials. The Windows .exe is not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time (More info > Run anyway); `Read Me First.txt` explains this. Ways to remove the warning later: publish in the Microsoft Store (one-time developer registration fee; the Store signs the app), or buy a code-signing service such as Microsoft's Trusted Signing (monthly fee). Either would add a credential to this section. The Ubuntu .deb is not signed either, which is normal for a package downloaded from a website.
+No credentials. (The Android app has none yet either: its test versions are signed with a throwaway debug key made on each build. Publishing on Google Play would add an upload key here.) The Windows .exe is not code-signed, so Windows SmartScreen shows "Windows protected your PC" the first time (More info > Run anyway); `Read Me First.txt` explains this. Ways to remove the warning later: publish in the Microsoft Store (one-time developer registration fee; the Store signs the app), or buy a code-signing service such as Microsoft's Trusted Signing (monthly fee). Either would add a credential to this section. The Ubuntu .deb is not signed either, which is normal for a package downloaded from a website.
 
 ### 6.7 Cloudflare (feedback server)
 
@@ -199,6 +200,7 @@ To add or replace secrets: repository Settings > Secrets and variables > Actions
 | Before about August 2027 | Move both workflows off `macos-15-intel` (section 3). | Builds stop starting. |
 | Now and then | Update Sparkle (section 5) and the actions used in the workflows (`actions/checkout`, `actions/upload-artifact`, `actions/setup-node`). | Eventually, GitHub warnings or failing builds. |
 | Now and then (Cloudflare's tool) | `feedback-server.yml` installs Wrangler 4 (`wrangler@4`). When Cloudflare moves to Wrangler 5, change that line and check the workflow still runs. The server's `compatibility_date` (in `server/wrangler.template.toml`) can stay as it is. | Eventually, the deploy step fails; the running server keeps working. |
+| Once a year (Android) | Google Play requires apps to target a recent Android version (about one year old). Raise `targetSdk` and `compileSdk` in `android/app/build.gradle.kts` (and `platforms;android-…` in `android.yml`), and with them the Android Gradle plugin and Kotlin versions in `android/build.gradle.kts`, `GRADLE_VERSION` and `NDK_VERSION` in `android.yml` (and `ndkVersion` in `android/app/build.gradle.kts`). | Only matters once the app is on Google Play: new versions are refused there. The test build keeps working. |
 | After changing your Apple ID password | New app-specific password (6.3). | Notarization fails. |
 | Before November 2028 | Move the Windows and Ubuntu apps to the next long-term .NET (change `net10.0` in the three `desktop/*/*.csproj` files and `10.0.x` in `desktop.yml` and `release.yml`). .NET 10 gets security fixes until November 2028. | Builds keep working, but without security fixes. |
 | At least every 90 days while friends are testing | Send a new TestFlight build (section 4a). | Testers can no longer open the app. |
