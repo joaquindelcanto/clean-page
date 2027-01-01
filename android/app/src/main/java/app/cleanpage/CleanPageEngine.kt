@@ -30,8 +30,10 @@ data class PhotoSettings(
     val keepPage: Boolean = false,   // keep the page as photographed instead of centring the artwork
     val margin: Float = 0.20f,       // fraction of the artwork's size
     val whitening: Float = 0.5f,     // 0...1
-    val contrast: Float = 1.0f,
-    val vividness: Float = 1.0f,
+    // New pages start a little punchier, as in the other apps (owner's idea report 3f660324, Dec 30, 2026;
+    // the same change for the Apple and desktop apps is on branch away/defaults).
+    val contrast: Float = 1.3f,
+    val vividness: Float = 1.22f,
 )
 
 /**
