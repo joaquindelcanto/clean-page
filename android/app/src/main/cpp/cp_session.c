@@ -104,9 +104,24 @@ CPAnalysis cps_analysis(const CPSession *s) { return s->analysis; }
 
 void cps_page_size(const CPSession *s, int32_t *w, int32_t *h) { *w = s->pw; *h = s->ph; }
 
-void cps_layout(const CPSession *s, int32_t keepPage, float margin, CPRect *mainRect, CPRect *igRect) {
+void cps_auto_margins(const CPSession *s, int32_t *sides) {
+    sides[0] = !s->analysis.bleedL; sides[1] = !s->analysis.bleedR;
+    sides[2] = !s->analysis.bleedT; sides[3] = !s->analysis.bleedB;
+}
+
+double cps_preview_scale(const CPSession *s) { return (double)s->vw / s->pw; }
+
+void cps_layout(const CPSession *s, int32_t keepPage, float margin, const int32_t *sides, CPRect *mainRect, CPRect *igRect) {
+    // the person's choices rewrite the bleed flags, as Engine.adjustedAnalysis does on the Mac and iPhone
+    CPAnalysis a = s->analysis;
+    if (sides) {
+        if (sides[0] >= 0) a.bleedL = !sides[0];
+        if (sides[1] >= 0) a.bleedR = !sides[1];
+        if (sides[2] >= 0) a.bleedT = !sides[2];
+        if (sides[3] >= 0) a.bleedB = !sides[3];
+    }
     CPRect m, ig;
-    cp_layout(&s->analysis, s->pw, s->ph, keepPage, margin, &m, &ig);
+    cp_layout(&a, s->pw, s->ph, keepPage, margin, &m, &ig);
     if (mainRect) *mainRect = m;
     if (igRect) *igRect = ig;
 }

@@ -73,6 +73,38 @@ class CleanPageTest {
     }
 
     @Test
+    fun framingAndColorChangeThePicture() {
+        PageSession.open(madeUpPhoto())!!.use { session ->
+            assertTrue("automatic margins: ${session.autoMargins.size}", session.autoMargins.size == 4)
+            val base = PhotoSettings()
+            val centred = session.render(base, 800)!!
+            val kept = session.render(base.copy(keepPage = true), 800)!!
+            assertTrue("Keep page gave the same shape", centred.width * kept.height != kept.width * centred.height)
+            // no margin on the left: the picture is cut at the page's left edge instead, so only its width changes
+            val left = session.render(base.copy(marginL = false), 4000)!!
+            val full = session.render(base, 4000)!!
+            assertTrue("margin off on the left: ${left.width} x ${left.height} vs ${full.width} x ${full.height}",
+                left.width != full.width && left.height == full.height)
+            val wide = session.render(base.copy(margin = 0.40f), 4000)!!
+            assertTrue("a bigger margin didn't grow the picture", wide.width > full.width && wide.height > full.height)
+            // more contrast: the dark ink gets darker
+            val soft = session.render(base.copy(contrast = 0.7f, keepPage = true), 800)!!
+            val hard = session.render(base.copy(contrast = 1.6f, keepPage = true), 800)!!
+            assertTrue("contrast made no difference", darkness(hard) > darkness(soft))
+            // the picture for the screen comes from the preview copy: at most 1600 px
+            val screen = session.renderForScreen(base.copy(keepPage = true))!!
+            assertTrue("screen picture ${screen.width} x ${screen.height}", maxOf(screen.width, screen.height) <= 1600)
+        }
+    }
+
+    /** How much darker than white the picture is, summed over every pixel. */
+    private fun darkness(b: Bitmap): Long {
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        return px.sumOf { (765 - Color.red(it) - Color.green(it) - Color.blue(it)).toLong() }
+    }
+
+    @Test
     fun tinyPictureIsRefused() {
         assertNull(PageSession.open(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)))
     }
@@ -99,9 +131,24 @@ class CleanPageTest {
             scenario.onActivity { assertNull("problem: ${model!!.problem}", model!!.problem); assertNotNull(model!!.cleaned) }
             Thread.sleep(1500)
             shoot(screens, "2-cleaned")
-            scenario.onActivity { model!!.showOriginal = true }
+            scenario.onActivity { model!!.show(PictureView.Original) }
             Thread.sleep(1000)
             shoot(screens, "3-original")
+            scenario.onActivity { model!!.show(PictureView.Cleaned); model!!.tool = Tool.Framing; model!!.setMargin(0, false) }
+            Thread.sleep(1500)
+            scenario.onActivity { assertTrue("Left still on", !model!!.marginOn(0)); assertTrue(model!!.settings.marginL == false) }
+            shoot(screens, "4-framing")
+            scenario.onActivity {
+                model!!.tool = Tool.Color
+                model!!.update { it.copy(contrast = 1.5f, vividness = 1.6f) }
+            }
+            Thread.sleep(1500)
+            shoot(screens, "5-color")
+            scenario.onActivity { model!!.show(PictureView.Instagram) }
+            Thread.sleep(1500)
+            scenario.onActivity { val c = model!!.cleaned!!; assertTrue("3:4 is ${c.width} x ${c.height}", abs(c.width * 4 - c.height * 3) <= 8) }
+            shoot(screens, "6-instagram")
+            scenario.onActivity { model!!.reset(); assertTrue(model!!.settings == PhotoSettings()) }
         }
     }
 

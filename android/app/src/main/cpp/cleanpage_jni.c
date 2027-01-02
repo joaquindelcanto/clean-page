@@ -43,13 +43,32 @@ JNIEXPORT jboolean JNICALL FN(nativeQuad)(JNIEnv *env, jobject thiz, jlong h, jf
     return found ? JNI_TRUE : JNI_FALSE;
 }
 
+// sides: 4 ints (left, right, top, bottom: -1 = as the app decides, 0 = no margin, 1 = margin).
 // out: 8 ints, the main picture's x, y, w, h and then the Instagram region's, on the straightened page.
-JNIEXPORT void JNICALL FN(nativeLayout)(JNIEnv *env, jobject thiz, jlong h, jboolean keepPage, jfloat margin, jintArray out) {
+JNIEXPORT void JNICALL FN(nativeLayout)(JNIEnv *env, jobject thiz, jlong h, jboolean keepPage, jfloat margin,
+                                        jintArray sides, jintArray out) {
     (void)thiz;
+    jint sd[4] = {-1, -1, -1, -1};
+    if (sides && (*env)->GetArrayLength(env, sides) == 4) (*env)->GetIntArrayRegion(env, sides, 0, 4, sd);
+    int32_t si[4] = {sd[0], sd[1], sd[2], sd[3]};
     CPRect m, ig;
-    cps_layout((CPSession *)(intptr_t)h, keepPage ? 1 : 0, margin, &m, &ig);
+    cps_layout((CPSession *)(intptr_t)h, keepPage ? 1 : 0, margin, si, &m, &ig);
     jint v[8] = {m.x, m.y, m.w, m.h, ig.x, ig.y, ig.w, ig.h};
     (*env)->SetIntArrayRegion(env, out, 0, 8, v);
+}
+
+// out: 4 ints, 1 where the app itself adds a margin (left, right, top, bottom).
+JNIEXPORT void JNICALL FN(nativeAutoMargins)(JNIEnv *env, jobject thiz, jlong h, jintArray out) {
+    (void)thiz;
+    int32_t v[4];
+    cps_auto_margins((CPSession *)(intptr_t)h, v);
+    jint j[4] = {v[0], v[1], v[2], v[3]};
+    (*env)->SetIntArrayRegion(env, out, 0, 4, j);
+}
+
+JNIEXPORT jdouble JNICALL FN(nativePreviewScale)(JNIEnv *env, jobject thiz, jlong h) {
+    (void)env; (void)thiz;
+    return cps_preview_scale((CPSession *)(intptr_t)h);
 }
 
 // 0 = white paper, 1 = a surface kept in its own colour, 2 = no bare surface (see CPAnalysis.surface).

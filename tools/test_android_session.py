@@ -4,7 +4,8 @@
 Builds cp_session.c with the C engine into a library, then:
   1. a made-up photo: a white page with a drawing, turned and shaded on a dark table. The page must be found
      within a few pixels, and the cleaned paper must come out white;
-  2. the public welcome photo (macOS/Resources/welcome-before.jpg), cleaned at full size and as a small preview.
+  2. the public welcome photo (macOS/Resources/welcome-before.jpg), cleaned at full size and as a small preview;
+  3. the Framing choices: Keep page, the margin, and "Add margin on" for each side.
 Usage: python3 tools/test_android_session.py [output folder]   (needs gcc, numpy and Pillow)
 """
 import ctypes, os, subprocess, sys, tempfile
@@ -36,7 +37,11 @@ def build(tmp):
     L.cps_quad.restype = ctypes.c_int32
     L.cps_quad.argtypes = [P, F]
     L.cps_page_size.argtypes = [P, ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32)]
-    L.cps_layout.argtypes = [P, ctypes.c_int32, ctypes.c_float, ctypes.POINTER(Rect), ctypes.POINTER(Rect)]
+    I = ctypes.POINTER(ctypes.c_int32)
+    L.cps_layout.argtypes = [P, ctypes.c_int32, ctypes.c_float, I, ctypes.POINTER(Rect), ctypes.POINTER(Rect)]
+    L.cps_auto_margins.argtypes = [P, I]
+    L.cps_preview_scale.restype = ctypes.c_double
+    L.cps_preview_scale.argtypes = [P]
     L.cps_tone.restype = Tone
     L.cps_tone.argtypes = [ctypes.c_float] * 3
     L.cps_render.restype = ctypes.c_int32
@@ -101,7 +106,7 @@ def main():
         pw, ph = ctypes.c_int32(), ctypes.c_int32()
         L.cps_page_size(s, ctypes.byref(pw), ctypes.byref(ph))
         m, ig = Rect(), Rect()
-        L.cps_layout(s, 1, 0.2, ctypes.byref(m), ctypes.byref(ig))
+        L.cps_layout(s, 1, 0.2, None, ctypes.byref(m), ctypes.byref(ig))
         full = render(L, s, m, m.w, m.h, tone)
         a = np.asarray(full, dtype=np.float32)
         corner = a[: a.shape[0] // 8, -a.shape[1] // 8:]            # bare paper, top right (the darkest part before)
@@ -129,12 +134,45 @@ def main():
         # 2. the welcome photo
         welcome = Image.open(os.path.join(ROOT, "macOS", "Resources", "welcome-before.jpg"))
         s = open_photo(L, welcome)
-        L.cps_layout(s, 0, 0.2, ctypes.byref(m), ctypes.byref(ig))
+        L.cps_layout(s, 0, 0.2, None, ctypes.byref(m), ctypes.byref(ig))
         w = render(L, s, m, m.w, m.h, tone)
         print(f"welcome photo {welcome.size}: outline found={L.cps_quad(s, q)}, picture {m.w} x {m.h}")
         if out:
             w.save(os.path.join(out, "welcome-cleaned.jpg"), quality=90)
             render(L, s, ig, 540, 720, tone).save(os.path.join(out, "welcome-3x4.jpg"), quality=90)
+
+        # 3. Framing, on the welcome photo: what the app chose, then the person's choices
+        auto = (ctypes.c_int32 * 4)()
+        L.cps_auto_margins(s, auto)
+        base = (m.x, m.y, m.w, m.h)
+        print(f"  margins the app chose (left, right, top, bottom): {list(auto)}; preview scale {L.cps_preview_scale(s):.3f}")
+        if not 0 < L.cps_preview_scale(s) <= 1:
+            failures.append("preview scale out of range")
+        same = (ctypes.c_int32 * 4)(*auto)                 # the app's own choice given explicitly: same picture
+        L.cps_layout(s, 0, 0.2, same, ctypes.byref(m), ctypes.byref(ig))
+        if (m.x, m.y, m.w, m.h) != base:
+            failures.append("giving the app's own margin choice changed the picture")
+        for side, name in enumerate(["left", "right", "top", "bottom"]):
+            flip = (ctypes.c_int32 * 4)(-1, -1, -1, -1)
+            flip[side] = 0 if auto[side] else 1
+            L.cps_layout(s, 0, 0.2, flip, ctypes.byref(m), ctypes.byref(ig))
+            r = (m.x, m.y, m.w, m.h)
+            # the opposite side's edge stays where it was; this side's edge moves (out for a margin, in for none)
+            moved = {0: r[0] != base[0], 1: r[0] + r[2] != base[0] + base[2],
+                     2: r[1] != base[1], 3: r[1] + r[3] != base[1] + base[3]}
+            kept = {0: 1, 1: 0, 2: 3, 3: 2}[side]
+            if not moved[side] or moved[kept]:
+                failures.append(f"'Add margin on {name}' didn't move only the {name} edge")
+        wide, narrow = Rect(), Rect()
+        L.cps_layout(s, 0, 0.40, None, ctypes.byref(wide), ctypes.byref(ig))
+        L.cps_layout(s, 0, 0.02, None, ctypes.byref(narrow), ctypes.byref(ig))
+        print(f"  margin 0.02 -> {narrow.w} x {narrow.h}, 0.40 -> {wide.w} x {wide.h}")
+        if not (wide.w > narrow.w or wide.h > narrow.h):
+            failures.append("a bigger margin didn't make the picture bigger")
+        pw, ph = ctypes.c_int32(), ctypes.c_int32()
+        L.cps_page_size(s, ctypes.byref(pw), ctypes.byref(ph))
+        L.cps_layout(s, 1, 0.2, None, ctypes.byref(m), ctypes.byref(ig))
+        print(f"  keep page: {m.w} x {m.h} (page {pw.value} x {ph.value}, less any edge trimmed)")
         L.cps_close(s)
 
         # a photo too small to use is refused, not crashed on

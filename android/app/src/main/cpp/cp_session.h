@@ -24,8 +24,18 @@ CPAnalysis cps_analysis(const CPSession *s);
 // Size of the straightened page.
 void cps_page_size(const CPSession *s, int32_t *w, int32_t *h);
 
+// The sides that get a margin in "Center artwork" when left to the app (left, right, top, bottom: 1 = margin,
+// 0 = none because the artwork runs off the page there), as the "Add margin on" switches show them.
+void cps_auto_margins(const CPSession *s, int32_t *sides);
+
+// How much smaller the preview copy is than the page (1 when they are the same). Pictures for the screen are
+// rendered at this scale, so moving a slider only works on the smaller copy.
+double cps_preview_scale(const CPSession *s);
+
 // Where to cut, on the straightened page: the main picture and the 3:4 Instagram region.
-void cps_layout(const CPSession *s, int32_t keepPage, float margin, CPRect *mainRect, CPRect *igRect);
+// sides: the person's "Add margin on" choices (left, right, top, bottom: -1 = as the app decides, 0 = no margin,
+// 1 = margin), like marginL...marginB in Shared/Engine.swift's PhotoSettings; NULL = all as the app decides.
+void cps_layout(const CPSession *s, int32_t keepPage, float margin, const int32_t *sides, CPRect *mainRect, CPRect *igRect);
 
 // The tone for the app's sliders (whitening 0...1, contrast and vividness 1 = neutral), as PhotoSettings.tone.
 CPTone cps_tone(float whitening, float contrast, float vividness);
