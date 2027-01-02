@@ -91,7 +91,11 @@ jobs:
           profile: pixel_6
           disable-animations: true
           # installed and run with adb (not Gradle's connected task, which uninstalls the app and its screenshots)
+          # The emulator's home screen is often slow on first start and Android then puts "Pixel Launcher isn't
+          # responding" over every screenshot: turn such messages off and close any already showing.
           script: |
+            adb shell settings put global hide_error_dialogs 1 || true
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null || true
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -r app.cleanpage.test/androidx.test.runner.AndroidJUnitRunner | tee instrument.txt
