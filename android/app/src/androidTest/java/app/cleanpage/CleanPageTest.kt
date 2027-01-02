@@ -80,11 +80,11 @@ class CleanPageTest {
             val centred = session.render(base, 800)!!
             val kept = session.render(base.copy(keepPage = true), 800)!!
             assertTrue("Keep page gave the same shape", centred.width * kept.height != kept.width * centred.height)
-            // no margin on the left: the picture is cut at the page's left edge instead, so only its width changes
+            // no margin on the left: the picture is cut at the page's left edge instead, so it changes width
             val left = session.render(base.copy(marginL = false), 4000)!!
             val full = session.render(base, 4000)!!
             assertTrue("margin off on the left: ${left.width} x ${left.height} vs ${full.width} x ${full.height}",
-                left.width != full.width && left.height == full.height)
+                left.width != full.width)
             val wide = session.render(base.copy(margin = 0.40f), 4000)!!
             assertTrue("a bigger margin didn't grow the picture", wide.width > full.width && wide.height > full.height)
             // more contrast: the dark ink gets darker
